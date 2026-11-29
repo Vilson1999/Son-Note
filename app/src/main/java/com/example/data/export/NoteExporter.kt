@@ -1,5 +1,8 @@
 package com.example.data.export
 
+import android.content.ClipData
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -10,6 +13,9 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import android.os.Environment
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -32,22 +38,22 @@ enum class ExportFormat(
     val subtitle: String
 ) {
     PDF(
-        label = "PDF Document",
+        label = "PDF",
         extension = "pdf",
         mimeType = "application/pdf",
-        subtitle = "Formatted multi-page .pdf file"
-    ),
-    TEXT(
-        label = "Plain Text",
-        extension = "txt",
-        mimeType = "text/plain",
-        subtitle = "Clean UTF-8 .txt document"
+        subtitle = "Formatted multi-page .pdf document"
     ),
     IMAGE(
-        label = "Image Card",
+        label = "Image",
         extension = "png",
         mimeType = "image/png",
-        subtitle = "Shareable editorial .png image"
+        subtitle = "Shareable .png image card"
+    ),
+    TEXT(
+        label = "Text",
+        extension = "txt",
+        mimeType = "text/plain",
+        subtitle = "Clean UTF-8 .txt note"
     )
 }
 
@@ -72,9 +78,6 @@ class NoteExporter(private val context: Context) {
             sb.appendLine(title)
             sb.appendLine("=".repeat(title.length.coerceIn(6, 40)))
             sb.appendLine("Edited: ${DateUtils.formatNoteDate(note.updatedAt)}")
-            noteWithItems.folder?.let { folder ->
-                sb.appendLine("Folder: ${folder.name}")
-            }
             val tags = noteWithItems.sortedTags
             if (tags.isNotEmpty()) {
                 sb.appendLine("Labels: ${tags.joinToString(", ") { it.name }}")
@@ -139,11 +142,6 @@ class NoteExporter(private val context: Context) {
                 textSize = 10.5f
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
             }
-            val folderBadgePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#C45D3E")
-                textSize = 10.5f
-                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            }
             val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#1B1C1E")
                 textSize = 12.5f
@@ -199,12 +197,6 @@ class NoteExporter(private val context: Context) {
                 page = pdf.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
                 canvas = page.canvas
                 y = marginTop
-            }
-
-            // Folder header line if assigned
-            noteWithItems.folder?.let { folder ->
-                canvas.drawText("FOLDER: ${folder.name.uppercase()}", marginH, y, folderBadgePaint)
-                y += 18f
             }
 
             // Heading
@@ -401,7 +393,6 @@ class NoteExporter(private val context: Context) {
             val primaryText = if (isDark) Color.parseColor("#EBE8E2") else Color.parseColor("#1B1C1E")
             val mutedText = if (isDark) Color.parseColor("#A09C94") else Color.parseColor("#63605B")
             val dividerColor = if (isDark) Color.parseColor("#313740") else Color.parseColor("#E3DDD2")
-            val accentColor = if (isDark) Color.parseColor("#E58265") else Color.parseColor("#C45D3E")
 
             val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = primaryText
@@ -412,11 +403,6 @@ class NoteExporter(private val context: Context) {
                 color = mutedText
                 textSize = 26f
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
-            }
-            val badgeTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = accentColor
-                textSize = 26f
-                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             }
             val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = primaryText
@@ -448,7 +434,6 @@ class NoteExporter(private val context: Context) {
             val completedLayouts = completed.map { buildStaticLayout(it.text, completedPaint, checklistTextWidth) }
 
             var cardContentHeight = 64f
-            if (noteWithItems.folder != null) cardContentHeight += 54f
             cardContentHeight += titleLayout.height + 16f
             cardContentHeight += metaLayout.height + 16f
             if (noteWithItems.sortedTags.isNotEmpty()) cardContentHeight += 56f
@@ -486,11 +471,6 @@ class NoteExporter(private val context: Context) {
 
             val left = outerPad + cardPadH
             var y = outerPad + 56f
-
-            noteWithItems.folder?.let { folder ->
-                canvas.drawText(folder.name.uppercase(), left, y + 24f, badgeTextPaint)
-                y += 52f
-            }
 
             canvas.save()
             canvas.translate(left, y)
@@ -633,22 +613,128 @@ class NoteExporter(private val context: Context) {
         }
     }
 
+    suspend fun saveNoteToSelectedLocation(
+        noteWithItems: NoteWithItems,
+        format: ExportFormat,
+        isDark: Boolean,
+        backupFolderUri: String?,
+        backupFolderName: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val fileName = buildSuggestedFileName(noteWithItems, format)
+            val bytes = renderFormatBytes(noteWithItems, format, isDark)
+            if (!backupFolderUri.isNullOrBlank()) {
+                val treeUri = Uri.parse(backupFolderUri)
+                val docUri = findOrCreateFileInTree(treeUri, fileName, format.mimeType)
+                    ?: error("Unable to access the selected storage folder.")
+                context.contentResolver.openOutputStream(docUri, "wt")?.use { stream ->
+                    stream.write(bytes)
+                    stream.flush()
+                } ?: error("Unable to write $fileName.")
+                backupFolderName.ifBlank { "Selected Folder" }
+            } else {
+                writeToDownloadsSonNote(fileName, format.mimeType, bytes)
+                "Download/Son Note"
+            }
+        }
+    }
+
+    fun createTextShareIntent(noteWithItems: NoteWithItems): Intent {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, noteWithItems.note.title.ifBlank { "Son Note" })
+            putExtra(Intent.EXTRA_TEXT, formatAsPlainText(noteWithItems))
+        }
+        return Intent.createChooser(sendIntent, "Share note")
+    }
+
+    fun createBatchTextShareIntent(notes: List<NoteWithItems>): Intent {
+        if (notes.size <= 1) {
+            return createTextShareIntent(notes.first())
+        }
+        val combinedText = notes.joinToString("\n\n────────────────────────\n\n") { entry ->
+            formatAsPlainText(entry).trimEnd()
+        }
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "${notes.size} Notes from Son Note")
+            putExtra(Intent.EXTRA_TEXT, combinedText)
+        }
+        return Intent.createChooser(sendIntent, "Share ${notes.size} notes")
+    }
+
+    suspend fun createBatchShareIntent(
+        notes: List<NoteWithItems>,
+        format: ExportFormat,
+        isDark: Boolean
+    ): Result<Intent> = withContext(Dispatchers.IO) {
+        if (format == ExportFormat.TEXT) {
+            return@withContext runCatching { createBatchTextShareIntent(notes) }
+        }
+        if (notes.size <= 1) {
+            return@withContext createShareIntent(notes.first(), format, isDark)
+        }
+        runCatching {
+            val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
+            exportsDir.listFiles()?.forEach { old -> old.delete() }
+
+            val usedNames = mutableSetOf<String>()
+            val uris = ArrayList<Uri>(notes.size)
+            notes.forEach { entry ->
+                val baseSuggested = buildSuggestedFileName(entry, format)
+                val extSuffix = ".${format.extension}"
+                val baseName = baseSuggested.removeSuffix(extSuffix)
+                var fileName = baseSuggested
+                if (!usedNames.add(fileName.lowercase())) {
+                    fileName = "$baseName (${entry.note.id})$extSuffix"
+                    var suffix = 2
+                    while (!usedNames.add(fileName.lowercase())) {
+                        fileName = "$baseName (${entry.note.id}-$suffix)$extSuffix"
+                        suffix++
+                    }
+                }
+                val file = File(exportsDir, fileName)
+                file.writeBytes(renderFormatBytes(entry, format, isDark))
+                uris.add(
+                    FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        file
+                    )
+                )
+            }
+
+            val clipData = ClipData.newRawUri(null, uris.first()).apply {
+                for (i in 1 until uris.size) {
+                    addItem(ClipData.Item(uris[i]))
+                }
+            }
+            val sendIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = format.mimeType
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                putExtra(Intent.EXTRA_SUBJECT, "${notes.size} Notes from Son Note")
+                this.clipData = clipData
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            Intent.createChooser(sendIntent, "Share ${notes.size} notes as ${format.label}")
+        }
+    }
+
     suspend fun createShareIntent(
         noteWithItems: NoteWithItems,
         format: ExportFormat,
         isDark: Boolean
     ): Result<Intent> = withContext(Dispatchers.IO) {
+        if (format == ExportFormat.TEXT) {
+            return@withContext runCatching { createTextShareIntent(noteWithItems) }
+        }
         runCatching {
             val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
             exportsDir.listFiles()?.forEach { old -> old.delete() }
 
             val fileName = buildSuggestedFileName(noteWithItems, format)
             val file = File(exportsDir, fileName)
-            val bytes = when (format) {
-                ExportFormat.TEXT -> formatAsPlainText(noteWithItems).toByteArray(Charsets.UTF_8)
-                ExportFormat.PDF -> renderPdfBytes(noteWithItems)
-                ExportFormat.IMAGE -> renderImageBytes(noteWithItems, isDark = isDark)
-            }
+            val bytes = renderFormatBytes(noteWithItems, format, isDark)
             file.writeBytes(bytes)
 
             val uri = FileProvider.getUriForFile(
@@ -661,12 +747,112 @@ class NoteExporter(private val context: Context) {
                 type = format.mimeType
                 putExtra(Intent.EXTRA_STREAM, uri)
                 putExtra(Intent.EXTRA_SUBJECT, noteWithItems.note.title.ifBlank { "Son Note" })
-                if (format == ExportFormat.TEXT) {
-                    putExtra(Intent.EXTRA_TEXT, formatAsPlainText(noteWithItems))
-                }
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            Intent.createChooser(sendIntent, "Export as ${format.label}")
+            Intent.createChooser(sendIntent, "Share as ${format.label}")
+        }
+    }
+
+    private fun renderFormatBytes(
+        noteWithItems: NoteWithItems,
+        format: ExportFormat,
+        isDark: Boolean
+    ): ByteArray {
+        return when (format) {
+            ExportFormat.TEXT -> formatAsPlainText(noteWithItems).toByteArray(Charsets.UTF_8)
+            ExportFormat.PDF -> renderPdfBytes(noteWithItems)
+            ExportFormat.IMAGE -> renderImageBytes(noteWithItems, isDark = isDark)
+        }
+    }
+
+    private fun findOrCreateFileInTree(treeUri: Uri, fileName: String, mimeType: String): Uri? {
+        val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME
+        )
+        context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+            val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            while (cursor.moveToNext()) {
+                val name = if (nameIdx >= 0) cursor.getString(nameIdx) else null
+                if (name == fileName && idIdx >= 0) {
+                    val docId = cursor.getString(idIdx)
+                    return DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                }
+            }
+        }
+        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+        return DocumentsContract.createDocument(
+            context.contentResolver,
+            parentDocUri,
+            mimeType,
+            fileName
+        )
+    }
+
+    private fun writeToDownloadsSonNote(
+        fileName: String,
+        mimeType: String,
+        bytes: ByteArray
+    ) {
+        val resolver = context.contentResolver
+        val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/Son Note"
+        val selection =
+            "(${MediaStore.Downloads.RELATIVE_PATH} = ? OR ${MediaStore.Downloads.RELATIVE_PATH} = ?) AND ${MediaStore.Downloads.DISPLAY_NAME} = ?"
+        val selectionArgs = arrayOf("$relativePath/", relativePath, fileName)
+
+        var existingUri: Uri? = null
+        runCatching {
+            resolver.query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Downloads._ID),
+                selection,
+                selectionArgs,
+                null
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(MediaStore.Downloads._ID)
+                if (cursor.moveToFirst() && idIdx >= 0) {
+                    existingUri = ContentUris.withAppendedId(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        cursor.getLong(idIdx)
+                    )
+                }
+            }
+        }
+
+        existingUri?.let { uri ->
+            val updated = runCatching {
+                resolver.openOutputStream(uri, "wt")?.use { stream ->
+                    stream.write(bytes)
+                    stream.flush()
+                } ?: error("Null output stream")
+            }.isSuccess
+            if (updated) return
+            runCatching { resolver.delete(uri, null, null) }
+        }
+
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+            put(MediaStore.Downloads.MIME_TYPE, mimeType)
+            put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: error("Could not save $fileName to Download/Son Note.")
+        try {
+            resolver.openOutputStream(uri, "w")?.use { stream ->
+                stream.write(bytes)
+                stream.flush()
+            } ?: error("Could not open $fileName for writing.")
+            val publishValues = ContentValues().apply {
+                put(MediaStore.Downloads.IS_PENDING, 0)
+            }
+            resolver.update(uri, publishValues, null, null)
+        } catch (t: Throwable) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw t
         }
     }
 }

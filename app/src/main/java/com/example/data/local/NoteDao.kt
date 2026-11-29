@@ -28,42 +28,17 @@ interface NoteDao {
     @Query("DELETE FROM notes WHERE id = :noteId")
     suspend fun deleteNoteById(noteId: Long)
 
+    @Query("DELETE FROM notes WHERE id IN (:noteIds)")
+    suspend fun deleteNotesByIds(noteIds: List<Long>)
+
     @Query("UPDATE notes SET isPinned = :isPinned WHERE id = :noteId")
     suspend fun updatePinState(noteId: Long, isPinned: Boolean)
-
-    @Query("UPDATE notes SET folderId = :folderId, updatedAt = :updatedAt WHERE id = :noteId")
-    suspend fun assignNoteToFolder(noteId: Long, folderId: Long?, updatedAt: Long)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertChecklistItems(items: List<ChecklistItemEntity>)
 
     @Query("DELETE FROM checklist_items WHERE noteId = :noteId")
     suspend fun deleteChecklistItemsForNote(noteId: Long)
-
-    // Folder / Category Queries
-    @Query("SELECT * FROM folders ORDER BY sortOrder ASC, name COLLATE NOCASE ASC")
-    fun observeAllFolders(): Flow<List<FolderEntity>>
-
-    @Query("SELECT * FROM folders WHERE id = :folderId LIMIT 1")
-    suspend fun getFolderById(folderId: Long): FolderEntity?
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertFolder(folder: FolderEntity): Long
-
-    @Update
-    suspend fun updateFolder(folder: FolderEntity)
-
-    @Query("UPDATE notes SET folderId = NULL WHERE folderId = :folderId")
-    suspend fun clearFolderFromNotes(folderId: Long)
-
-    @Query("DELETE FROM folders WHERE id = :folderId")
-    suspend fun deleteFolderRecord(folderId: Long)
-
-    @Transaction
-    suspend fun deleteFolderById(folderId: Long) {
-        clearFolderFromNotes(folderId)
-        deleteFolderRecord(folderId)
-    }
 
     // Tag & Label Queries
     @Query("SELECT * FROM tags ORDER BY name COLLATE NOCASE ASC")
@@ -93,16 +68,11 @@ interface NoteDao {
         items: List<ChecklistItemEntity>,
         tagIds: List<Long> = emptyList()
     ): Long {
-        val validFolderId = note.folderId?.let { id ->
-            if (getFolderById(id) != null) id else null
-        }
-        val normalizedNote = note.copy(folderId = validFolderId)
-
-        val persistedNoteId = if (normalizedNote.id == 0L) {
-            insertNote(normalizedNote)
+        val persistedNoteId = if (note.id == 0L) {
+            insertNote(note)
         } else {
-            updateNote(normalizedNote)
-            normalizedNote.id
+            updateNote(note)
+            note.id
         }
 
         deleteChecklistItemsForNote(persistedNoteId)

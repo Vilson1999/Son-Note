@@ -1,7 +1,7 @@
 package com.example.data.preferences
 
 enum class ThemeMode(val label: String) {
-    SYSTEM("System"),
+    SYSTEM("Auto"),
     LIGHT("Light"),
     DARK("Dark")
 }
@@ -27,12 +27,6 @@ enum class NoteFilterType(val label: String) {
     ALL("All"),
     TEXT("Notes"),
     CHECKLIST("Tick Lists")
-}
-
-sealed interface FolderFilter {
-    data object All : FolderFilter
-    data object Unfiled : FolderFilter
-    data class Folder(val folderId: Long) : FolderFilter
 }
 
 enum class SettingFolder(val key: String) {

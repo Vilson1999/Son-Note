@@ -144,22 +144,25 @@ class SettingsViewModel(
     fun clearBackupFolder() {
         viewModelScope.launch {
             settingsRepository.setBackupLocation(null, "")
-            backupMessage.value = "Backup location cleared"
+            backupMessage.value = "Using default folder: ${NoteBackupManager.DOWNLOADS_DISPLAY_PATH}"
         }
     }
 
     fun backupNow() {
         val currentUri = uiState.value.settings.backupFolderUri
-        if (currentUri.isNullOrBlank()) {
-            backupMessage.value = "Choose a backup storage folder first."
-            return
-        }
         viewModelScope.launch {
             isBackupBusy.value = true
-            when (val result = backupManager.backupToTreeUri(currentUri)) {
+            val result = if (currentUri.isNullOrBlank()) {
+                backupManager.backupToDownloadsSonNoteFolder()
+            } else {
+                backupManager.backupToTreeUri(currentUri)
+            }
+            when (result) {
                 is BackupResult.Success -> {
+                    val targetName = uiState.value.settings.backupFolderName
+                        .ifBlank { NoteBackupManager.DOWNLOADS_DISPLAY_PATH }
                     backupMessage.value =
-                        "Backed up ${result.noteCount} notes & ${result.tagCount} labels"
+                        "Saved ${result.noteCount} notes & ${result.tagCount} labels to $targetName"
                 }
                 is BackupResult.Error -> {
                     backupMessage.value = result.message
@@ -170,10 +173,15 @@ class SettingsViewModel(
     }
 
     fun restoreFromChosenFolder() {
-        val currentUri = uiState.value.settings.backupFolderUri ?: return
+        val currentUri = uiState.value.settings.backupFolderUri
         viewModelScope.launch {
             isBackupBusy.value = true
-            when (val result = backupManager.restoreFromChosenFolder(currentUri)) {
+            val result = if (currentUri.isNullOrBlank()) {
+                backupManager.restoreFromDownloadsSonNoteFolder()
+            } else {
+                backupManager.restoreFromChosenFolder(currentUri)
+            }
+            when (result) {
                 is RestoreResult.Success -> {
                     backupMessage.value = if (result.restoredNotes == 0 && result.restoredTags == 0) {
                         "All backup notes are already up to date"

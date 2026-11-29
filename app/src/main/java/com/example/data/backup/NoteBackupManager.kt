@@ -1,10 +1,15 @@
 package com.example.data.backup
 
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
+import android.os.Environment
 import android.provider.DocumentsContract
+import android.provider.MediaStore
+import com.example.data.export.ExportFormat
+import com.example.data.export.NoteExporter
 import com.example.data.local.ChecklistItemEntity
-import com.example.data.local.FolderEntity
 import com.example.data.local.NoteEntity
 import com.example.data.local.NoteType
 import com.example.data.local.NoteWithItems
@@ -36,7 +41,6 @@ sealed interface RestoreResult {
 
 data class ParsedBackupPayload(
     val tags: List<TagEntity>,
-    val folders: List<FolderEntity>,
     val notes: List<ParsedBackupNote>
 )
 
@@ -46,7 +50,6 @@ data class ParsedBackupNote(
     val type: NoteType,
     val colorIndex: Int,
     val isPinned: Boolean,
-    val folderName: String?,
     val createdAt: Long,
     val updatedAt: Long,
     val items: List<ChecklistItemEntity>,
@@ -64,11 +67,30 @@ class NoteBackupManager(
     companion object {
         const val BACKUP_FILE_NAME = "son_note_backup.json"
         const val BACKUP_MIME_TYPE = "application/json"
+        const val DOWNLOADS_FOLDER_NAME = "Son Note"
+        const val DOWNLOADS_DISPLAY_PATH = "Download/Son Note"
+
+        fun buildUniqueNoteFileNames(notes: List<NoteWithItems>): List<Pair<NoteWithItems, String>> {
+            val used = mutableSetOf<String>()
+            return notes.map { entry ->
+                val suggested = NoteExporter.buildSuggestedFileName(entry, ExportFormat.TEXT)
+                val baseName = suggested.removeSuffix(".txt")
+                var candidate = suggested
+                if (!used.add(candidate.lowercase())) {
+                    candidate = "$baseName (${entry.note.id}).txt"
+                    var suffix = 2
+                    while (!used.add(candidate.lowercase())) {
+                        candidate = "$baseName (${entry.note.id}-$suffix).txt"
+                        suffix++
+                    }
+                }
+                entry to candidate
+            }
+        }
 
         fun serializeBackupJson(
             notes: List<NoteWithItems>,
             tags: List<TagEntity>,
-            folders: List<FolderEntity> = emptyList(),
             exportedAt: Long = System.currentTimeMillis()
         ): String {
             val root = JSONObject().apply {
@@ -77,20 +99,6 @@ class NoteBackupManager(
                 put("formatVersion", 2)
                 put("exportedAt", exportedAt)
             }
-
-            val foldersArray = JSONArray()
-            folders.forEach { folder ->
-                foldersArray.put(
-                    JSONObject().apply {
-                        put("name", folder.name)
-                        put("iconKey", folder.iconKey)
-                        put("colorIndex", folder.colorIndex)
-                        put("sortOrder", folder.sortOrder)
-                        put("createdAt", folder.createdAt)
-                    }
-                )
-            }
-            root.put("folders", foldersArray)
 
             val tagsArray = JSONArray()
             tags.forEach { tag ->
@@ -112,7 +120,6 @@ class NoteBackupManager(
                     put("type", entry.note.type.name)
                     put("colorIndex", entry.note.colorIndex)
                     put("isPinned", entry.note.isPinned)
-                    entry.folder?.name?.let { put("folderName", it) }
                     put("createdAt", entry.note.createdAt)
                     put("updatedAt", entry.note.updatedAt)
                 }
@@ -144,24 +151,6 @@ class NoteBackupManager(
 
         fun parseBackupJson(jsonString: String): ParsedBackupPayload {
             val root = JSONObject(jsonString)
-
-            val folders = mutableListOf<FolderEntity>()
-            val foldersArray = root.optJSONArray("folders") ?: JSONArray()
-            for (i in 0 until foldersArray.length()) {
-                val obj = foldersArray.optJSONObject(i) ?: continue
-                val name = obj.optString("name", "").trim()
-                if (name.isNotEmpty()) {
-                    folders.add(
-                        FolderEntity(
-                            name = name,
-                            iconKey = obj.optString("iconKey", "folder").ifBlank { "folder" },
-                            colorIndex = obj.optInt("colorIndex", 0),
-                            sortOrder = obj.optInt("sortOrder", i),
-                            createdAt = obj.optLong("createdAt", System.currentTimeMillis())
-                        )
-                    )
-                }
-            }
 
             val tags = mutableListOf<TagEntity>()
             val tagsArray = root.optJSONArray("tags") ?: JSONArray()
@@ -211,8 +200,6 @@ class NoteBackupManager(
                     }
                 }
 
-                val folderName = obj.optString("folderName", "").trim().ifEmpty { null }
-
                 notes.add(
                     ParsedBackupNote(
                         title = obj.optString("title", ""),
@@ -220,7 +207,6 @@ class NoteBackupManager(
                         type = noteType,
                         colorIndex = obj.optInt("colorIndex", 0),
                         isPinned = obj.optBoolean("isPinned", false),
-                        folderName = folderName,
                         createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
                         updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
                         items = items,
@@ -229,7 +215,7 @@ class NoteBackupManager(
                 )
             }
 
-            return ParsedBackupPayload(tags = tags, folders = folders, notes = notes)
+            return ParsedBackupPayload(tags = tags, notes = notes)
         }
     }
 
@@ -264,11 +250,76 @@ class NoteBackupManager(
 
     suspend fun performAutoBackupIfEnabled(): BackupResult? {
         val settings = settingsRepository.settingsFlow.first()
-        val folderUri = settings.backupFolderUri
-        if (!settings.autoBackupOnSaveAndExit || folderUri.isNullOrBlank()) {
+        if (!settings.autoBackupOnSaveAndExit) {
             return null
         }
-        return backupToTreeUri(folderUri)
+        val folderUri = settings.backupFolderUri
+        return if (folderUri.isNullOrBlank()) {
+            backupToDownloadsSonNoteFolder()
+        } else {
+            backupToTreeUri(folderUri)
+        }
+    }
+
+    suspend fun backupToDownloadsSonNoteFolder(): BackupResult = withContext(Dispatchers.IO) {
+        backupMutex.withLock {
+            runCatching {
+                val notes = notesRepository.allNotesFlow.first()
+                val tags = notesRepository.allTagsFlow.first()
+                val now = System.currentTimeMillis()
+                val json = serializeBackupJson(
+                    notes = notes,
+                    tags = tags,
+                    exportedAt = now
+                )
+
+                val existingFiles = queryDownloadsSonNoteFiles()
+                val desiredFiles = LinkedHashMap<String, Pair<String, ByteArray>>()
+                desiredFiles[BACKUP_FILE_NAME] = BACKUP_MIME_TYPE to json.toByteArray(Charsets.UTF_8)
+
+                buildUniqueNoteFileNames(notes).forEach { (entry, fileName) ->
+                    val textBytes = NoteExporter.formatAsPlainText(entry).toByteArray(Charsets.UTF_8)
+                    desiredFiles[fileName] = ExportFormat.TEXT.mimeType to textBytes
+                }
+
+                // Remove stale files previously created by Son Note that no longer exist
+                existingFiles.forEach { (existingName, existingUri) ->
+                    if (!desiredFiles.containsKey(existingName)) {
+                        runCatching { context.contentResolver.delete(existingUri, null, null) }
+                    }
+                }
+
+                // Write/update backup JSON and individual note .txt files into Download/Son Note
+                desiredFiles.forEach { (fileName, payload) ->
+                    writeDownloadsMediaStoreFile(
+                        existingFiles = existingFiles,
+                        fileName = fileName,
+                        mimeType = payload.first,
+                        bytes = payload.second
+                    )
+                }
+
+                settingsRepository.setLastBackupAt(now)
+                BackupResult.Success(
+                    noteCount = notes.size,
+                    tagCount = tags.size,
+                    timestamp = now
+                )
+            }.getOrElse { error ->
+                BackupResult.Error(error.localizedMessage ?: "Failed to save in $DOWNLOADS_DISPLAY_PATH.")
+            }
+        }
+    }
+
+    suspend fun restoreFromDownloadsSonNoteFolder(): RestoreResult = withContext(Dispatchers.IO) {
+        runCatching {
+            val files = queryDownloadsSonNoteFiles()
+            val backupUri = files[BACKUP_FILE_NAME]
+                ?: return@withContext RestoreResult.Error("No $BACKUP_FILE_NAME found in $DOWNLOADS_DISPLAY_PATH.")
+            restoreFromDocumentUri(backupUri)
+        }.getOrElse { error ->
+            RestoreResult.Error(error.localizedMessage ?: "Restore failed.")
+        }
     }
 
     suspend fun backupToTreeUri(treeUriString: String): BackupResult = withContext(Dispatchers.IO) {
@@ -277,12 +328,10 @@ class NoteBackupManager(
                 val treeUri = Uri.parse(treeUriString)
                 val notes = notesRepository.allNotesFlow.first()
                 val tags = notesRepository.allTagsFlow.first()
-                val folders = notesRepository.allFoldersFlow.first()
                 val now = System.currentTimeMillis()
                 val json = serializeBackupJson(
                     notes = notes,
                     tags = tags,
-                    folders = folders,
                     exportedAt = now
                 )
 
@@ -334,23 +383,6 @@ class NoteBackupManager(
     suspend fun restoreFromJsonString(jsonText: String): RestoreResult {
         val payload = parseBackupJson(jsonText)
 
-        // Ensure folders exist without duplicating by name (case-insensitive)
-        val existingFolders = notesRepository.allFoldersFlow.first()
-        val folderMap = existingFolders.associateBy { it.name.lowercase() }.toMutableMap()
-        payload.folders.forEach { folder ->
-            val key = folder.name.lowercase()
-            if (!folderMap.containsKey(key)) {
-                val createdId = notesRepository.createFolder(
-                    name = folder.name,
-                    iconKey = folder.iconKey,
-                    colorIndex = folder.colorIndex
-                )
-                if (createdId > 0L) {
-                    folderMap[key] = folder.copy(id = createdId)
-                }
-            }
-        }
-
         // Ensure tags exist without duplicating by name (case-insensitive)
         val existingTags = notesRepository.allTagsFlow.first()
         val tagMap = existingTags.associateBy { it.name.lowercase() }.toMutableMap()
@@ -378,12 +410,6 @@ class NoteBackupManager(
                     existing.note.type == parsed.type
             }
             if (!alreadyExists) {
-                val folderId = parsed.folderName?.let { name ->
-                    val key = name.lowercase()
-                    folderMap[key]?.id ?: notesRepository.createFolder(name = name).takeIf { it > 0L }?.also { newId ->
-                        folderMap[key] = FolderEntity(id = newId, name = name)
-                    }
-                }
                 val tagIds = parsed.tagNames.mapNotNull { name ->
                     tagMap[name.lowercase()]?.id
                 }
@@ -394,7 +420,6 @@ class NoteBackupManager(
                         type = parsed.type,
                         colorIndex = parsed.colorIndex,
                         isPinned = parsed.isPinned,
-                        folderId = folderId,
                         createdAt = parsed.createdAt,
                         updatedAt = parsed.updatedAt
                     ),
@@ -444,5 +469,84 @@ class NoteBackupManager(
             BACKUP_MIME_TYPE,
             BACKUP_FILE_NAME
         )
+    }
+
+    private fun queryDownloadsSonNoteFiles(): Map<String, Uri> {
+        val resolver = context.contentResolver
+        val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/$DOWNLOADS_FOLDER_NAME"
+        val projection = arrayOf(
+            MediaStore.Downloads._ID,
+            MediaStore.Downloads.DISPLAY_NAME
+        )
+        val selection = "${MediaStore.Downloads.RELATIVE_PATH} = ? OR ${MediaStore.Downloads.RELATIVE_PATH} = ?"
+        val selectionArgs = arrayOf("$relativePath/", relativePath)
+        val result = LinkedHashMap<String, Uri>()
+        runCatching {
+            resolver.query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                projection,
+                selection,
+                selectionArgs,
+                null
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(MediaStore.Downloads._ID)
+                val nameIdx = cursor.getColumnIndex(MediaStore.Downloads.DISPLAY_NAME)
+                while (cursor.moveToNext()) {
+                    if (idIdx >= 0 && nameIdx >= 0) {
+                        val id = cursor.getLong(idIdx)
+                        val name = cursor.getString(nameIdx) ?: continue
+                        val uri = ContentUris.withAppendedId(
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                            id
+                        )
+                        result[name] = uri
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    private fun writeDownloadsMediaStoreFile(
+        existingFiles: Map<String, Uri>,
+        fileName: String,
+        mimeType: String,
+        bytes: ByteArray
+    ) {
+        val resolver = context.contentResolver
+        val existingUri = existingFiles[fileName]
+        if (existingUri != null) {
+            val updated = runCatching {
+                resolver.openOutputStream(existingUri, "wt")?.use { stream ->
+                    stream.write(bytes)
+                    stream.flush()
+                } ?: error("Null output stream")
+            }.isSuccess
+            if (updated) return
+            runCatching { resolver.delete(existingUri, null, null) }
+        }
+
+        val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/$DOWNLOADS_FOLDER_NAME"
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+            put(MediaStore.Downloads.MIME_TYPE, mimeType)
+            put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: error("Could not create $fileName in $DOWNLOADS_DISPLAY_PATH.")
+        try {
+            resolver.openOutputStream(uri, "w")?.use { stream ->
+                stream.write(bytes)
+                stream.flush()
+            } ?: error("Could not open $fileName for writing.")
+            val publishValues = ContentValues().apply {
+                put(MediaStore.Downloads.IS_PENDING, 0)
+            }
+            resolver.update(uri, publishValues, null, null)
+        } catch (t: Throwable) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw t
+        }
     }
 }

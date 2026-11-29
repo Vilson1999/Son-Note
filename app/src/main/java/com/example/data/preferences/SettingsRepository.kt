@@ -73,11 +73,6 @@ class SettingsRepository(private val context: Context) {
         context.settingsDataStore.edit { it[Keys.THEME_MODE] = mode.name }
     }
 
-    suspend fun toggleLightDark(currentlyDark: Boolean) {
-        val nextMode = if (currentlyDark) ThemeMode.LIGHT else ThemeMode.DARK
-        setThemeMode(nextMode)
-    }
-
     suspend fun setViewMode(mode: ViewMode) {
         context.settingsDataStore.edit { it[Keys.VIEW_MODE] = mode.name }
     }

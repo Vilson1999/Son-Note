@@ -70,6 +70,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.backup.NoteBackupManager
 import com.example.data.preferences.HeadingSize
 import com.example.data.preferences.SettingFolder
 import com.example.data.preferences.SortOrder
@@ -149,11 +150,10 @@ fun SettingsScreen(
             ) {
                 // Folder 1: Backup & Storage
                 item(key = SettingFolder.BACKUP_STORAGE.key) {
-                    val locationSubtitle = if (settings.backupFolderName.isNotBlank()) {
-                        "Location: ${settings.backupFolderName} • Auto-backup: ${if (settings.autoBackupOnSaveAndExit) "On" else "Off"}"
-                    } else {
-                        "Choose storage folder for note backups"
-                    }
+                    val activeFolder = settings.backupFolderName
+                        .ifBlank { NoteBackupManager.DOWNLOADS_DISPLAY_PATH }
+                    val locationSubtitle =
+                        "Location: $activeFolder • Auto-save: ${if (settings.autoBackupOnSaveAndExit) "On" else "Off"}"
 
                     SettingFolderCard(
                         title = "Backup & Storage",
@@ -187,15 +187,15 @@ fun SettingsScreen(
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Backup Storage Location",
+                                        text = "Auto-Save Storage Location",
                                         style = MaterialTheme.typography.titleSmall,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
                                         text = if (settings.backupFolderName.isNotBlank()) {
-                                            "Folder: ${settings.backupFolderName} (son_note_backup.json)"
+                                            "Custom: ${settings.backupFolderName} (${NoteBackupManager.BACKUP_FILE_NAME})"
                                         } else {
-                                            "Not selected — Tap to choose storage folder"
+                                            "Default: ${NoteBackupManager.DOWNLOADS_DISPLAY_PATH} (Notes + Backup)"
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -263,13 +263,7 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Button(
-                                onClick = {
-                                    if (settings.backupFolderUri.isNullOrBlank()) {
-                                        folderPickerLauncher.launch(null)
-                                    } else {
-                                        viewModel.backupNow()
-                                    }
-                                },
+                                onClick = viewModel::backupNow,
                                 enabled = !uiState.isBackupBusy,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.secondary,
@@ -286,19 +280,11 @@ fun SettingsScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = if (settings.backupFolderUri == null) "Choose & Backup" else "Backup Now"
-                                )
+                                Text("Backup Now")
                             }
 
                             OutlinedButton(
-                                onClick = {
-                                    if (!settings.backupFolderUri.isNullOrBlank()) {
-                                        viewModel.restoreFromChosenFolder()
-                                    } else {
-                                        restoreFileLauncher.launch(arrayOf("application/json", "*/*"))
-                                    }
-                                },
+                                onClick = viewModel::restoreFromChosenFolder,
                                 enabled = !uiState.isBackupBusy,
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
@@ -315,15 +301,13 @@ fun SettingsScreen(
                             }
                         }
 
-                        if (!settings.backupFolderUri.isNullOrBlank()) {
-                            TextButton(
-                                onClick = {
-                                    restoreFileLauncher.launch(arrayOf("application/json", "*/*"))
-                                },
-                                modifier = Modifier.align(Alignment.End)
-                            ) {
-                                Text("Or pick a different backup file…")
-                            }
+                        TextButton(
+                            onClick = {
+                                restoreFileLauncher.launch(arrayOf("application/json", "*/*"))
+                            },
+                            modifier = Modifier.align(Alignment.End)
+                        ) {
+                            Text("Or pick a different backup file…")
                         }
                     }
                 }

@@ -2,8 +2,9 @@ package com.example.ui.notes
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,14 +21,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.CheckBox
+import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -44,8 +47,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,25 +64,27 @@ import com.example.data.local.NoteWithItems
 import com.example.data.preferences.AppSettings
 import com.example.data.preferences.ThemeMode
 import com.example.ui.components.ColoredTagChip
-import com.example.ui.components.FolderChip
 import com.example.ui.theme.NotePaperTint
 import com.example.util.DateUtils
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun NoteCard(
     noteWithItems: NoteWithItems,
     settings: AppSettings,
     isGrid: Boolean,
-    showFolderBadge: Boolean = true,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
     onTogglePin: () -> Unit,
-    onMoveToFolder: () -> Unit,
-    onExportClick: () -> Unit,
+    onShareClick: () -> Unit,
+    onSaveClick: () -> Unit,
     onDeleteClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val note = noteWithItems.note
+    val haptic = LocalHapticFeedback.current
     val systemDark = isSystemInDarkTheme()
     val isDark = when (settings.themeMode) {
         ThemeMode.DARK -> true
@@ -85,31 +94,48 @@ fun NoteCard(
     var menuExpanded by remember { mutableStateOf(false) }
 
     val tint = NotePaperTint.fromIndex(note.colorIndex)
+    val baseCardColor = if (settings.showPaperTints && tint != NotePaperTint.IVORY) {
+        if (isDark) tint.darkColor else tint.lightColor
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
     val cardColor by animateColorAsState(
-        targetValue = if (settings.showPaperTints && tint != NotePaperTint.IVORY) {
-            if (isDark) tint.darkColor else tint.lightColor
+        targetValue = if (isSelected) {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
         } else {
-            MaterialTheme.colorScheme.surface
+            baseCardColor
         },
         label = "noteCardColor"
     )
 
-    val borderColor = if (note.isPinned) {
-        MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
-    } else {
-        MaterialTheme.colorScheme.outlineVariant
+    val borderColor = when {
+        isSelected -> MaterialTheme.colorScheme.secondary
+        note.isPinned -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
+    val borderWidth = when {
+        isSelected -> 2.dp
+        note.isPinned -> 1.5.dp
+        else -> 1.dp
     }
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .testTag("note_card_${note.id}")
+            .semantics { selected = isSelected }
             .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick),
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongClick()
+                }
+            ),
         shape = RoundedCornerShape(18.dp),
         color = cardColor,
-        border = BorderStroke(if (note.isPinned) 1.5.dp else 1.dp, borderColor),
-        tonalElevation = 1.dp
+        border = BorderStroke(borderWidth, borderColor),
+        tonalElevation = if (isSelected) 3.dp else 1.dp
     ) {
         Column(
             modifier = Modifier
@@ -198,18 +224,6 @@ fun NoteCard(
                         }
                     }
 
-                    if (showFolderBadge && !isGrid) {
-                        noteWithItems.folder?.let { folder ->
-                            FolderChip(
-                                name = folder.name,
-                                iconKey = folder.iconKey,
-                                colorIndex = folder.colorIndex,
-                                isDark = isDark,
-                                compact = true
-                            )
-                        }
-                    }
-
                     if (tint != NotePaperTint.IVORY && settings.showPaperTints) {
                         Box(
                             modifier = Modifier
@@ -221,92 +235,119 @@ fun NoteCard(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onTogglePin,
-                        modifier = Modifier
-                            .size(34.dp)
-                            .testTag("pin_note_${note.id}")
-                    ) {
-                        Icon(
-                            imageVector = if (note.isPinned) {
-                                Icons.Filled.PushPin
-                            } else {
-                                Icons.Outlined.PushPin
-                            },
-                            contentDescription = if (note.isPinned) "Unpin note" else "Pin note",
-                            modifier = Modifier.size(16.dp),
-                            tint = if (note.isPinned) {
-                                MaterialTheme.colorScheme.secondary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                            }
-                        )
-                    }
-
-                    Box {
-                        IconButton(
-                            onClick = { menuExpanded = true },
+                    if (isSelectionMode) {
+                        Box(
                             modifier = Modifier
                                 .size(34.dp)
-                                .testTag("note_more_${note.id}")
+                                .testTag("note_selection_indicator_${note.id}"),
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.MoreVert,
-                                contentDescription = "More actions",
-                                modifier = Modifier.size(17.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                imageVector = if (isSelected) {
+                                    Icons.Filled.CheckCircle
+                                } else {
+                                    Icons.Outlined.Circle
+                                },
+                                contentDescription = if (isSelected) "Selected" else "Not selected",
+                                modifier = Modifier.size(22.dp),
+                                tint = if (isSelected) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                }
+                            )
+                        }
+                    } else {
+                        IconButton(
+                            onClick = onTogglePin,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .testTag("pin_note_${note.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (note.isPinned) {
+                                    Icons.Filled.PushPin
+                                } else {
+                                    Icons.Outlined.PushPin
+                                },
+                                contentDescription = if (note.isPinned) "Unpin note" else "Pin note",
+                                modifier = Modifier.size(16.dp),
+                                tint = if (note.isPinned) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                }
                             )
                         }
 
-                        DropdownMenu(
-                            expanded = menuExpanded,
-                            onDismissRequest = { menuExpanded = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Move to folder") },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Outlined.DriveFileMove,
-                                        contentDescription = null
-                                    )
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    onMoveToFolder()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Export (PDF / Text / Image)") },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Share,
-                                        contentDescription = null
-                                    )
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    onExportClick()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "Delete",
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Outlined.DeleteOutline,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error
-                                    )
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    onDeleteClick()
-                                }
-                            )
+                        Box {
+                            IconButton(
+                                onClick = { menuExpanded = true },
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .testTag("note_more_${note.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.MoreVert,
+                                    contentDescription = "More actions",
+                                    modifier = Modifier.size(17.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                )
+                            }
+
+                            DropdownMenu(
+                                expanded = menuExpanded,
+                                onDismissRequest = { menuExpanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Share") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Share,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onShareClick()
+                                    },
+                                    modifier = Modifier.testTag("note_menu_share_${note.id}")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Save") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Save,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onSaveClick()
+                                    },
+                                    modifier = Modifier.testTag("note_menu_save_${note.id}")
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Delete",
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.DeleteOutline,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onDeleteClick()
+                                    },
+                                    modifier = Modifier.testTag("note_menu_delete_${note.id}")
+                                )
+                            }
                         }
                     }
                 }
@@ -370,26 +411,16 @@ fun NoteCard(
                 Spacer(modifier = Modifier.height(8.dp))
             }
 
-            // Colored Tag Pills (and compact Folder chip in Grid View if assigned)
+            // Colored Tag Pills
             val noteTags = noteWithItems.sortedTags
-            val gridFolder = if (isGrid && showFolderBadge) noteWithItems.folder else null
-            if (gridFolder != null || (settings.showTagsOnCards && noteTags.isNotEmpty())) {
+            if (settings.showTagsOnCards && noteTags.isNotEmpty()) {
                 val maxTagsToShow = if (isGrid) 2 else 3
-                val visibleTags = if (settings.showTagsOnCards) noteTags.take(maxTagsToShow) else emptyList()
+                val visibleTags = noteTags.take(maxTagsToShow)
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (gridFolder != null) {
-                        FolderChip(
-                            name = gridFolder.name,
-                            iconKey = gridFolder.iconKey,
-                            colorIndex = gridFolder.colorIndex,
-                            isDark = isDark,
-                            compact = true
-                        )
-                    }
                     visibleTags.forEach { tag ->
                         ColoredTagChip(
                             tag = tag,

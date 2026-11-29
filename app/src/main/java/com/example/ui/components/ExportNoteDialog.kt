@@ -7,6 +7,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,13 +15,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -31,7 +33,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,87 +46,154 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.backup.NoteBackupManager
 import com.example.data.export.ExportFormat
 import com.example.data.export.NoteExporter
 import com.example.data.local.NoteWithItems
 import kotlinx.coroutines.launch
+
+enum class ShareSaveDialogMode {
+    SHARE,
+    SAVE,
+    BOTH
+}
 
 @Composable
 fun ExportNoteDialog(
     noteWithItems: NoteWithItems,
     noteExporter: NoteExporter,
     isDark: Boolean,
+    mode: ShareSaveDialogMode = ShareSaveDialogMode.BOTH,
+    backupFolderUri: String? = null,
+    backupFolderName: String = "",
     onDismiss: () -> Unit
 ) {
+    ExportNoteDialog(
+        notes = listOf(noteWithItems),
+        noteExporter = noteExporter,
+        isDark = isDark,
+        mode = mode,
+        backupFolderUri = backupFolderUri,
+        backupFolderName = backupFolderName,
+        onDismiss = onDismiss,
+        onCompleted = onDismiss
+    )
+}
+
+@Composable
+fun ExportNoteDialog(
+    notes: List<NoteWithItems>,
+    noteExporter: NoteExporter,
+    isDark: Boolean,
+    mode: ShareSaveDialogMode = ShareSaveDialogMode.BOTH,
+    backupFolderUri: String? = null,
+    backupFolderName: String = "",
+    onDismiss: () -> Unit,
+    onCompleted: () -> Unit = onDismiss
+) {
+    if (notes.isEmpty()) return
+
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var selectedFormat by remember { mutableStateOf(ExportFormat.PDF) }
-    var isExporting by remember { mutableStateOf(false) }
+    var isProcessing by remember { mutableStateOf(false) }
 
-    val pdfLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument(ExportFormat.PDF.mimeType)
+    val singleNote = notes.first()
+    val storageLabel = backupFolderName.ifBlank { NoteBackupManager.DOWNLOADS_DISPLAY_PATH }
+
+    val fallbackSaveLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*")
     ) { uri ->
         if (uri != null) {
             coroutineScope.launch {
-                isExporting = true
-                val result = noteExporter.exportToUri(uri, noteWithItems, ExportFormat.PDF, isDark)
-                isExporting = false
+                isProcessing = true
+                val result = noteExporter.exportToUri(uri, singleNote, selectedFormat, isDark)
+                isProcessing = false
                 result.onSuccess {
-                    Toast.makeText(context, "Saved PDF document", Toast.LENGTH_SHORT).show()
-                    onDismiss()
+                    Toast.makeText(context, "Saved as ${selectedFormat.label}", Toast.LENGTH_SHORT).show()
+                    onCompleted()
                 }.onFailure { err ->
-                    Toast.makeText(context, err.localizedMessage ?: "Export failed", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        context,
+                        err.localizedMessage ?: "Unable to save note",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             }
         }
     }
 
-    val textLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument(ExportFormat.TEXT.mimeType)
-    ) { uri ->
-        if (uri != null) {
-            coroutineScope.launch {
-                isExporting = true
-                val result = noteExporter.exportToUri(uri, noteWithItems, ExportFormat.TEXT, isDark)
-                isExporting = false
-                result.onSuccess {
-                    Toast.makeText(context, "Saved text file", Toast.LENGTH_SHORT).show()
-                    onDismiss()
-                }.onFailure { err ->
-                    Toast.makeText(context, err.localizedMessage ?: "Export failed", Toast.LENGTH_SHORT).show()
-                }
+    val performShare: () -> Unit = {
+        coroutineScope.launch {
+            isProcessing = true
+            val shareResult = noteExporter.createBatchShareIntent(
+                notes = notes,
+                format = selectedFormat,
+                isDark = isDark
+            )
+            isProcessing = false
+            shareResult.onSuccess { intent ->
+                context.startActivity(intent)
+                onCompleted()
+            }.onFailure { error ->
+                Toast.makeText(
+                    context,
+                    error.localizedMessage ?: "Unable to share",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         }
     }
 
-    val imageLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument(ExportFormat.IMAGE.mimeType)
-    ) { uri ->
-        if (uri != null) {
-            coroutineScope.launch {
-                isExporting = true
-                val result = noteExporter.exportToUri(uri, noteWithItems, ExportFormat.IMAGE, isDark)
-                isExporting = false
-                result.onSuccess {
-                    Toast.makeText(context, "Saved image card", Toast.LENGTH_SHORT).show()
-                    onDismiss()
-                }.onFailure { err ->
-                    Toast.makeText(context, err.localizedMessage ?: "Export failed", Toast.LENGTH_SHORT).show()
-                }
+    val performSave: () -> Unit = {
+        coroutineScope.launch {
+            isProcessing = true
+            val saveResult = noteExporter.saveNoteToSelectedLocation(
+                noteWithItems = singleNote,
+                format = selectedFormat,
+                isDark = isDark,
+                backupFolderUri = backupFolderUri,
+                backupFolderName = backupFolderName
+            )
+            isProcessing = false
+            saveResult.onSuccess { savedLocation ->
+                Toast.makeText(
+                    context,
+                    "Saved ${selectedFormat.label} to $savedLocation",
+                    Toast.LENGTH_SHORT
+                ).show()
+                onCompleted()
+            }.onFailure {
+                val suggested = NoteExporter.buildSuggestedFileName(singleNote, selectedFormat)
+                fallbackSaveLauncher.launch(suggested)
             }
         }
+    }
+
+    val dialogTitle = when (mode) {
+        ShareSaveDialogMode.SHARE -> {
+            if (notes.size > 1) "Share ${notes.size} Notes" else "Share Note"
+        }
+        ShareSaveDialogMode.SAVE -> "Save Note"
+        ShareSaveDialogMode.BOTH -> "Share or Save Note"
+    }
+
+    val dialogSubtitle = if (notes.size > 1) {
+        "${notes.size} selected notes"
+    } else {
+        singleNote.note.title.ifBlank { "Untitled" }
     }
 
     AlertDialog(
-        onDismissRequest = { if (!isExporting) onDismiss() },
+        onDismissRequest = { if (!isProcessing) onDismiss() },
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "Export Note",
+                    text = dialogTitle,
                     style = MaterialTheme.typography.titleLarge
                 )
                 Text(
-                    text = noteWithItems.note.title.ifBlank { "Untitled" },
+                    text = dialogSubtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -142,9 +210,15 @@ fun ExportNoteDialog(
                     val isSelected = selectedFormat == format
                     val icon = when (format) {
                         ExportFormat.PDF -> Icons.Outlined.PictureAsPdf
-                        ExportFormat.TEXT -> Icons.Outlined.Description
                         ExportFormat.IMAGE -> Icons.Outlined.Image
+                        ExportFormat.TEXT -> Icons.Outlined.Description
                     }
+                    val optionLabel = when (mode) {
+                        ShareSaveDialogMode.SHARE -> "Share as ${format.label}"
+                        ShareSaveDialogMode.SAVE -> "Save as ${format.label}"
+                        ShareSaveDialogMode.BOTH -> "Share or save as ${format.label}"
+                    }
+
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = if (isSelected) {
@@ -163,7 +237,7 @@ fun ExportNoteDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .clickable(enabled = !isExporting) { selectedFormat = format }
+                            .clickable(enabled = !isProcessing) { selectedFormat = format }
                             .testTag("export_format_${format.name.lowercase()}")
                     ) {
                         Row(
@@ -185,7 +259,7 @@ fun ExportNoteDialog(
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = format.label,
+                                    text = optionLabel,
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -207,94 +281,188 @@ fun ExportNoteDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(4.dp))
+                if (mode != ShareSaveDialogMode.SHARE) {
+                    Text(
+                        text = "Storage folder: $storageLabel",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedButton(
-                        enabled = !isExporting,
-                        onClick = {
-                            coroutineScope.launch {
-                                isExporting = true
-                                val shareResult = noteExporter.createShareIntent(
-                                    noteWithItems = noteWithItems,
-                                    format = selectedFormat,
-                                    isDark = isDark
-                                )
-                                isExporting = false
-                                shareResult.onSuccess { intent ->
-                                    context.startActivity(intent)
-                                    onDismiss()
-                                }.onFailure { error ->
-                                    Toast.makeText(
-                                        context,
-                                        error.localizedMessage ?: "Unable to share",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                Spacer(modifier = Modifier.height(2.dp))
+
+                when (mode) {
+                    ShareSaveDialogMode.SHARE -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                enabled = !isProcessing,
+                                onClick = onDismiss,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("export_cancel_button")
+                            ) {
+                                Text("Cancel", maxLines = 1, softWrap = false)
+                            }
+
+                            Button(
+                                enabled = !isProcessing,
+                                onClick = performShare,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondary,
+                                    contentColor = MaterialTheme.colorScheme.onSecondary
+                                ),
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("export_share_button")
+                            ) {
+                                if (isProcessing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onSecondary
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Share,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Share", maxLines = 1, softWrap = false)
                                 }
                             }
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("export_share_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Share,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Share")
+                        }
                     }
 
-                    Button(
-                        enabled = !isExporting,
-                        onClick = {
-                            val suggested = NoteExporter.buildSuggestedFileName(noteWithItems, selectedFormat)
-                            when (selectedFormat) {
-                                ExportFormat.PDF -> pdfLauncher.launch(suggested)
-                                ExportFormat.TEXT -> textLauncher.launch(suggested)
-                                ExportFormat.IMAGE -> imageLauncher.launch(suggested)
+                    ShareSaveDialogMode.SAVE -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                enabled = !isProcessing,
+                                onClick = onDismiss,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("export_cancel_button")
+                            ) {
+                                Text("Cancel", maxLines = 1, softWrap = false)
                             }
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.secondary,
-                            contentColor = MaterialTheme.colorScheme.onSecondary
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("export_save_file_button")
-                    ) {
-                        if (isExporting) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onSecondary
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Outlined.FileDownload,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Save File")
+
+                            Button(
+                                enabled = !isProcessing,
+                                onClick = performSave,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondary,
+                                    contentColor = MaterialTheme.colorScheme.onSecondary
+                                ),
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("export_save_file_button")
+                            ) {
+                                if (isProcessing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onSecondary
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Save,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Save", maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+                    }
+
+                    ShareSaveDialogMode.BOTH -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                enabled = !isProcessing,
+                                onClick = onDismiss,
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("export_cancel_button")
+                            ) {
+                                Text("Cancel", maxLines = 1, softWrap = false)
+                            }
+
+                            OutlinedButton(
+                                enabled = !isProcessing,
+                                onClick = performShare,
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("export_share_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Share,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Share", maxLines = 1, softWrap = false)
+                            }
+
+                            Button(
+                                enabled = !isProcessing,
+                                onClick = performSave,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondary,
+                                    contentColor = MaterialTheme.colorScheme.onSecondary
+                                ),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("export_save_file_button")
+                            ) {
+                                if (isProcessing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onSecondary
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Save,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Save", maxLines = 1, softWrap = false)
+                                }
+                            }
                         }
                     }
                 }
             }
         },
-        confirmButton = {
-            TextButton(
-                enabled = !isExporting,
-                onClick = onDismiss
-            ) {
-                Text("Close")
-            }
-        }
+        confirmButton = {}
     )
 }

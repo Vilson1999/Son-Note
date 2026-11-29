@@ -44,7 +44,6 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Share
@@ -96,12 +95,9 @@ import com.example.data.preferences.HeadingSize
 import com.example.data.preferences.ThemeMode
 import com.example.ui.components.ColoredTagChip
 import com.example.ui.components.ExportNoteDialog
-import com.example.ui.components.FolderChip
-import com.example.ui.components.FolderPickerDialog
 import com.example.ui.components.TagPickerDialog
 import com.example.ui.theme.NewsreaderFontFamily
 import com.example.ui.theme.NotePaperTint
-import com.example.util.DateUtils
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -113,14 +109,12 @@ fun NoteEditorScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val allTags by viewModel.allTagsState.collectAsStateWithLifecycle()
-    val allFolders by viewModel.allFoldersState.collectAsStateWithLifecycle()
     val settings by viewModel.settingsState.collectAsStateWithLifecycle()
     val coroutineScope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var showTintPicker by remember { mutableStateOf(false) }
     var showTagPicker by remember { mutableStateOf(false) }
-    var showFolderPicker by remember { mutableStateOf(false) }
     var exportSnapshot by remember { mutableStateOf<NoteWithItems?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
@@ -167,10 +161,6 @@ fun NoteEditorScreen(
 
     BackHandler(onBack = handleBack)
 
-    val currentFolder = remember(allFolders, uiState.folderId) {
-        allFolders.firstOrNull { it.id == uiState.folderId }
-    }
-
     Scaffold(
         containerColor = editorBackground,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -191,9 +181,7 @@ fun NoteEditorScreen(
                         )
                     }
                 },
-                title = {
-                    SaveStatusChip(saveStatus = uiState.saveStatus)
-                },
+                title = {},
                 actions = {
                     // Convert between Normal Note and Tick List Note
                     IconButton(
@@ -410,125 +398,25 @@ fun NoteEditorScreen(
                         )
                     }
 
-                    // Date & Word/Tick Metadata Row
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "Edited ${DateUtils.formatNoteDate(uiState.updatedAt)}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        Text(
-                            text = "•",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                        )
-
-                        val summaryText = if (uiState.noteType == NoteType.TEXT) {
-                            val words = uiState.wordCount
-                            if (words == 1) "1 word" else "$words words"
-                        } else {
-                            val total = uiState.checklistItems.count { it.text.isNotBlank() }
-                            val checked = uiState.checklistItems.count { it.isChecked && it.text.isNotBlank() }
-                            "$checked/$total ticked"
-                        }
-                        Text(
-                            text = summaryText,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    // Folder & Colored Labels Strip
+                    // Assigned Colored Labels (when present; managed from top bar)
                     val assignedTags = remember(allTags, uiState.selectedTagIds) {
                         allTags.filter { it.id in uiState.selectedTagIds }
                     }
-                    FlowRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (currentFolder != null) {
-                            FolderChip(
-                                name = currentFolder.name,
-                                iconKey = currentFolder.iconKey,
-                                colorIndex = currentFolder.colorIndex,
-                                isDark = isDark,
-                                selected = true,
-                                onClick = { showFolderPicker = true },
-                                modifier = Modifier.testTag("editor_folder_pill")
-                            )
-                        } else {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { showFolderPicker = true }
-                                    .testTag("editor_folder_pill")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Folder,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = "Add to folder",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-
-                        assignedTags.forEach { tag ->
-                            ColoredTagChip(
-                                tag = tag,
-                                isDark = isDark,
-                                onClick = { showTagPicker = true },
-                                onRemove = { viewModel.toggleTagAssignment(tag.id) },
-                                modifier = Modifier.testTag("editor_assigned_tag_${tag.id}")
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    if (assignedTags.isNotEmpty()) {
+                        FlowRow(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable { showTagPicker = true }
-                                .testTag("editor_add_tag_pill")
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Add,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = if (assignedTags.isEmpty()) "Add label" else "Labels",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                            assignedTags.forEach { tag ->
+                                ColoredTagChip(
+                                    tag = tag,
+                                    isDark = isDark,
+                                    onClick = { showTagPicker = true },
+                                    onRemove = { viewModel.toggleTagAssignment(tag.id) },
+                                    modifier = Modifier.testTag("editor_assigned_tag_${tag.id}")
                                 )
                             }
                         }
@@ -762,67 +650,15 @@ fun NoteEditorScreen(
         )
     }
 
-    if (showFolderPicker) {
-        FolderPickerDialog(
-            title = "Choose Folder",
-            allFolders = allFolders,
-            selectedFolderId = uiState.folderId,
-            isSelectionMode = true,
-            isDark = isDark,
-            onSelectFolder = viewModel::setFolder,
-            onCreateFolder = viewModel::createAndAssignFolder,
-            onUpdateFolder = viewModel::updateFolder,
-            onDeleteFolder = viewModel::deleteFolder,
-            onDismiss = { showFolderPicker = false }
-        )
-    }
-
     exportSnapshot?.let { snapshot ->
         ExportNoteDialog(
             noteWithItems = snapshot,
             noteExporter = noteExporter,
             isDark = isDark,
+            backupFolderUri = settings.backupFolderUri,
+            backupFolderName = settings.backupFolderName,
             onDismiss = { exportSnapshot = null }
         )
-    }
-}
-
-@Composable
-private fun SaveStatusChip(saveStatus: SaveStatus) {
-    if (saveStatus == SaveStatus.IDLE) return
-
-    val isSaved = saveStatus == SaveStatus.SAVED
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (isSaved) {
-            MaterialTheme.colorScheme.tertiaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant
-        }
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            if (isSaved) {
-                Icon(
-                    imageVector = Icons.Filled.Check,
-                    contentDescription = null,
-                    modifier = Modifier.size(12.dp),
-                    tint = MaterialTheme.colorScheme.onTertiaryContainer
-                )
-            }
-            Text(
-                text = if (isSaved) stringResource(R.string.saved_label) else "Saving…",
-                style = MaterialTheme.typography.labelSmall,
-                color = if (isSaved) {
-                    MaterialTheme.colorScheme.onTertiaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                }
-            )
-        }
     }
 }
 

@@ -12,7 +12,6 @@ import com.example.data.local.ChecklistItemEntity
 import com.example.data.local.FolioDatabase
 import com.example.data.local.NoteEntity
 import com.example.data.local.NoteType
-import com.example.data.preferences.FolderFilter
 import com.example.data.preferences.NoteFilterType
 import com.example.data.preferences.SettingsRepository
 import com.example.data.preferences.SortOrder
@@ -22,7 +21,6 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -90,7 +88,6 @@ class FolioNotesTest {
         )
 
         val sortedNewest = repository.observeFilteredNotes(
-            query = "",
             sortOrder = SortOrder.UPDATED_DESC,
             filterType = NoteFilterType.ALL
         ).first()
@@ -102,37 +99,7 @@ class FolioNotesTest {
     }
 
     @Test
-    fun `search filters across note body and checklist items`() = runTest {
-        repository.saveNote(
-            note = NoteEntity(
-                title = "Reading List",
-                body = "The Pragmatic Programmer",
-                type = NoteType.TEXT
-            ),
-            items = emptyList()
-        )
-        repository.saveNote(
-            note = NoteEntity(
-                title = "Weekend Errands",
-                type = NoteType.CHECKLIST
-            ),
-            items = listOf(
-                ChecklistItemEntity(text = "Pick up espresso beans", isChecked = false)
-            )
-        )
-
-        val matchesChecklistItem = repository.observeFilteredNotes(
-            query = "espresso",
-            sortOrder = SortOrder.UPDATED_DESC,
-            filterType = NoteFilterType.ALL
-        ).first()
-
-        assertEquals(1, matchesChecklistItem.size)
-        assertEquals("Weekend Errands", matchesChecklistItem.first().note.title)
-    }
-
-    @Test
-    fun `assign colored tags filter by tag and search by tag name`() = runTest {
+    fun `assign colored tags and filter by tag`() = runTest {
         val workTagId = repository.createTag(name = "Work", colorIndex = 2)
         val personalTagId = repository.createTag(name = "Personal", colorIndex = 1)
 
@@ -155,7 +122,6 @@ class FolioNotesTest {
         )
 
         val workFiltered = repository.observeFilteredNotes(
-            query = "",
             sortOrder = SortOrder.UPDATED_DESC,
             filterType = NoteFilterType.ALL,
             selectedTagId = workTagId
@@ -165,15 +131,6 @@ class FolioNotesTest {
         assertEquals(workNoteId, workFiltered.first().note.id)
         assertEquals(listOf("Work"), workFiltered.first().tags.map { it.name })
 
-        val searchByTagName = repository.observeFilteredNotes(
-            query = "personal",
-            sortOrder = SortOrder.UPDATED_DESC,
-            filterType = NoteFilterType.ALL
-        ).first()
-
-        assertEquals(1, searchByTagName.size)
-        assertEquals("Grocery Run", searchByTagName.first().note.title)
-
         repository.deleteTag(workTagId)
         val afterTagDelete = repository.getNoteWithItems(workNoteId)
         assertTrue(afterTagDelete != null)
@@ -181,76 +138,13 @@ class FolioNotesTest {
     }
 
     @Test
-    fun `folders group related notes filter cleanly and unassign on folder delete`() = runTest {
-        val workFolderId = repository.createFolder(name = "Work", iconKey = "work", colorIndex = 2)
-        val studyFolderId = repository.createFolder(name = "Study", iconKey = "school", colorIndex = 4)
-
-        val workNoteId = repository.saveNote(
-            note = NoteEntity(
-                title = "Architecture Spec",
-                body = "Local-first architecture",
-                type = NoteType.TEXT,
-                folderId = workFolderId
-            ),
-            items = emptyList()
-        )
-        val unfiledNoteId = repository.saveNote(
-            note = NoteEntity(
-                title = "Quick Thought",
-                body = "Buy notebooks",
-                type = NoteType.TEXT,
-                folderId = null
-            ),
-            items = emptyList()
-        )
-        repository.moveNoteToFolder(noteId = unfiledNoteId, folderId = studyFolderId)
-        repository.moveNoteToFolder(noteId = unfiledNoteId, folderId = null)
-
-        val inWork = repository.observeFilteredNotes(
-            query = "",
-            sortOrder = SortOrder.UPDATED_DESC,
-            filterType = NoteFilterType.ALL,
-            folderFilter = FolderFilter.Folder(workFolderId)
-        ).first()
-        assertEquals(1, inWork.size)
-        assertEquals(workNoteId, inWork.first().note.id)
-        assertEquals("Work", inWork.first().folder?.name)
-
-        val unfiled = repository.observeFilteredNotes(
-            query = "",
-            sortOrder = SortOrder.UPDATED_DESC,
-            filterType = NoteFilterType.ALL,
-            folderFilter = FolderFilter.Unfiled
-        ).first()
-        assertEquals(1, unfiled.size)
-        assertEquals(unfiledNoteId, unfiled.first().note.id)
-
-        // Search by folder name
-        val searchByFolder = repository.observeFilteredNotes(
-            query = "work",
-            sortOrder = SortOrder.UPDATED_DESC,
-            filterType = NoteFilterType.ALL
-        ).first()
-        assertEquals(1, searchByFolder.size)
-        assertEquals(workNoteId, searchByFolder.first().note.id)
-
-        // Deleting folder keeps the note intact as unfiled
-        repository.deleteFolder(workFolderId)
-        val noteAfterFolderDelete = repository.getNoteWithItems(workNoteId)
-        assertTrue(noteAfterFolderDelete != null)
-        assertNull(noteAfterFolderDelete!!.note.folderId)
-    }
-
-    @Test
-    fun `backup json serialization and restore roundtrip preserves notes checklists tags and folders`() = runTest {
-        val folderId = repository.createFolder(name = "Trips", iconKey = "star", colorIndex = 3)
+    fun `backup json serialization and restore roundtrip preserves notes checklists and tags`() = runTest {
         val tagId = repository.createTag(name = "Travel", colorIndex = 5)
         repository.saveNote(
             note = NoteEntity(
                 title = "Packing List",
                 type = NoteType.CHECKLIST,
                 isPinned = true,
-                folderId = folderId,
                 createdAt = 5000L,
                 updatedAt = 6000L
             ),
@@ -263,8 +157,7 @@ class FolioNotesTest {
 
         val notesBefore = repository.allNotesFlow.first()
         val tagsBefore = repository.allTagsFlow.first()
-        val foldersBefore = repository.allFoldersFlow.first()
-        val json = NoteBackupManager.serializeBackupJson(notesBefore, tagsBefore, foldersBefore)
+        val json = NoteBackupManager.serializeBackupJson(notesBefore, tagsBefore)
 
         // Restore into a fresh database
         val freshDb = Room.inMemoryDatabaseBuilder(context, FolioDatabase::class.java)
@@ -285,19 +178,16 @@ class FolioNotesTest {
         assertEquals("Packing List", restoredNotes.first().note.title)
         assertEquals(2, restoredNotes.first().items.size)
         assertEquals(listOf("Travel"), restoredNotes.first().tags.map { it.name })
-        assertEquals("Trips", restoredNotes.first().folder?.name)
         freshDb.close()
     }
 
     @Test
     fun `export renders valid plain text pdf and png image outputs`() = runTest {
-        val folderId = repository.createFolder(name = "Projects", iconKey = "idea", colorIndex = 1)
         val tagId = repository.createTag(name = "Urgent", colorIndex = 0)
         val noteId = repository.saveNote(
             note = NoteEntity(
                 title = "Launch Checklist",
                 type = NoteType.CHECKLIST,
-                folderId = folderId,
                 colorIndex = 1
             ),
             items = listOf(
@@ -312,7 +202,6 @@ class FolioNotesTest {
         // Plain Text
         val plainText = NoteExporter.formatAsPlainText(loaded)
         assertTrue(plainText.contains("Launch Checklist"))
-        assertTrue(plainText.contains("Folder: Projects"))
         assertTrue(plainText.contains("Labels: Urgent"))
         assertTrue(plainText.contains("[ ] Verify offline export"))
         assertTrue(plainText.contains("[x] Finalize app icon"))
@@ -396,7 +285,6 @@ class FolioNotesTest {
 
         SortOrder.entries.forEach { order ->
             val sorted = repository.observeFilteredNotes(
-                query = "",
                 sortOrder = order,
                 filterType = NoteFilterType.ALL
             ).first()
@@ -406,5 +294,27 @@ class FolioNotesTest {
             assertTrue(sorted[0].note.isPinned)
             assertTrue(sorted[1].note.id == middleId || sorted[1].note.id == newestId)
         }
+    }
+
+    @Test
+    fun `batch delete removes only selected notes`() = runTest {
+        val id1 = repository.saveNote(
+            note = NoteEntity(title = "Keep Note", body = "Stay", type = NoteType.TEXT),
+            items = emptyList()
+        )
+        val id2 = repository.saveNote(
+            note = NoteEntity(title = "Delete One", body = "Remove", type = NoteType.TEXT),
+            items = emptyList()
+        )
+        val id3 = repository.saveNote(
+            note = NoteEntity(title = "Delete Two", type = NoteType.CHECKLIST),
+            items = listOf(ChecklistItemEntity(text = "Task", isChecked = false))
+        )
+
+        repository.deleteNotes(setOf(id2, id3))
+
+        val remaining = repository.allNotesFlow.first()
+        assertEquals(1, remaining.size)
+        assertEquals(id1, remaining.first().note.id)
     }
 }

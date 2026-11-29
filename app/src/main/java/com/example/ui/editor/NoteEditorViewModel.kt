@@ -5,7 +5,6 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.backup.NoteBackupManager
 import com.example.data.local.ChecklistItemEntity
-import com.example.data.local.FolderEntity
 import com.example.data.local.NoteEntity
 import com.example.data.local.NoteType
 import com.example.data.local.NoteWithItems
@@ -32,12 +31,6 @@ data class EditableChecklistItem(
     val isChecked: Boolean
 )
 
-enum class SaveStatus {
-    IDLE,
-    SAVING,
-    SAVED
-}
-
 data class NoteEditorUiState(
     val isLoading: Boolean = true,
     val noteId: Long = 0L,
@@ -46,12 +39,10 @@ data class NoteEditorUiState(
     val noteType: NoteType = NoteType.TEXT,
     val checklistItems: List<EditableChecklistItem> = emptyList(),
     val selectedTagIds: Set<Long> = emptySet(),
-    val folderId: Long? = null,
     val colorIndex: Int = 0,
     val isPinned: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
-    val saveStatus: SaveStatus = SaveStatus.IDLE,
     val isDeleted: Boolean = false,
     val focusNewItemKey: Long? = null
 ) {
@@ -60,19 +51,11 @@ data class NoteEditorUiState(
             selectedTagIds.isNotEmpty() ||
             (noteType == NoteType.TEXT && body.isNotBlank()) ||
             (noteType == NoteType.CHECKLIST && checklistItems.any { it.text.isNotBlank() })
-
-    val wordCount: Int
-        get() {
-            val combined = "$title $body".trim()
-            if (combined.isEmpty()) return 0
-            return combined.split(Regex("\\s+")).count { it.isNotBlank() }
-        }
 }
 
 class NoteEditorViewModel(
     private val initialNoteId: Long,
     private val initialNoteType: NoteType,
-    private val initialFolderId: Long?,
     private val notesRepository: NotesRepository,
     settingsRepository: SettingsRepository,
     private val backupManager: NoteBackupManager? = null
@@ -82,20 +65,12 @@ class NoteEditorViewModel(
         NoteEditorUiState(
             isLoading = initialNoteId > 0L,
             noteId = initialNoteId,
-            noteType = initialNoteType,
-            folderId = initialFolderId
+            noteType = initialNoteType
         )
     )
     val uiState: StateFlow<NoteEditorUiState> = _uiState.asStateFlow()
 
     val allTagsState: StateFlow<List<TagEntity>> = notesRepository.allTagsFlow
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = emptyList()
-        )
-
-    val allFoldersState: StateFlow<List<FolderEntity>> = notesRepository.allFoldersFlow
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
@@ -157,12 +132,10 @@ class NoteEditorViewModel(
                             mappedItems
                         },
                         selectedTagIds = existing.tags.map { tag -> tag.id }.toSet(),
-                        folderId = existing.note.folderId,
                         colorIndex = existing.note.colorIndex,
                         isPinned = existing.note.isPinned,
                         createdAt = existing.note.createdAt,
-                        updatedAt = existing.note.updatedAt,
-                        saveStatus = SaveStatus.SAVED
+                        updatedAt = existing.note.updatedAt
                     )
                 }
             } else {
@@ -173,7 +146,6 @@ class NoteEditorViewModel(
 
     fun toNoteWithItemsSnapshot(): NoteWithItems {
         val state = _uiState.value
-        val folder = allFoldersState.value.firstOrNull { it.id == state.folderId }
         val tags = allTagsState.value.filter { it.id in state.selectedTagIds }
         val items = if (state.noteType == NoteType.CHECKLIST) {
             state.checklistItems
@@ -197,13 +169,11 @@ class NoteEditorViewModel(
                 type = state.noteType,
                 colorIndex = state.colorIndex,
                 isPinned = state.isPinned,
-                folderId = state.folderId,
                 createdAt = state.createdAt,
                 updatedAt = state.updatedAt
             ),
             items = items,
-            tags = tags,
-            folder = folder
+            tags = tags
         )
     }
 
@@ -211,8 +181,7 @@ class NoteEditorViewModel(
         _uiState.update {
             it.copy(
                 title = newTitle,
-                updatedAt = System.currentTimeMillis(),
-                saveStatus = SaveStatus.SAVING
+                updatedAt = System.currentTimeMillis()
             )
         }
         scheduleAutoSave()
@@ -222,59 +191,10 @@ class NoteEditorViewModel(
         _uiState.update {
             it.copy(
                 body = newBody,
-                updatedAt = System.currentTimeMillis(),
-                saveStatus = SaveStatus.SAVING
+                updatedAt = System.currentTimeMillis()
             )
         }
         scheduleAutoSave()
-    }
-
-    fun setFolder(folderId: Long?) {
-        _uiState.update {
-            it.copy(
-                folderId = folderId,
-                updatedAt = System.currentTimeMillis(),
-                saveStatus = SaveStatus.SAVING
-            )
-        }
-        scheduleAutoSave()
-    }
-
-    fun createAndAssignFolder(name: String, iconKey: String, colorIndex: Int) {
-        val cleanName = name.trim()
-        if (cleanName.isEmpty()) return
-        viewModelScope.launch {
-            val newFolderId = notesRepository.createFolder(cleanName, iconKey, colorIndex)
-            if (newFolderId > 0L) {
-                _uiState.update {
-                    it.copy(
-                        folderId = newFolderId,
-                        updatedAt = System.currentTimeMillis(),
-                        saveStatus = SaveStatus.SAVING
-                    )
-                }
-                scheduleAutoSave()
-            }
-        }
-    }
-
-    fun updateFolder(folder: FolderEntity) {
-        viewModelScope.launch {
-            notesRepository.updateFolder(folder)
-        }
-    }
-
-    fun deleteFolder(folderId: Long) {
-        viewModelScope.launch {
-            _uiState.update { state ->
-                if (state.folderId == folderId) {
-                    state.copy(folderId = null)
-                } else {
-                    state
-                }
-            }
-            notesRepository.deleteFolder(folderId)
-        }
     }
 
     fun toggleTagAssignment(tagId: Long) {
@@ -286,8 +206,7 @@ class NoteEditorViewModel(
             }
             state.copy(
                 selectedTagIds = updated,
-                updatedAt = System.currentTimeMillis(),
-                saveStatus = SaveStatus.SAVING
+                updatedAt = System.currentTimeMillis()
             )
         }
         scheduleAutoSave()
@@ -302,8 +221,7 @@ class NoteEditorViewModel(
                 _uiState.update { state ->
                     state.copy(
                         selectedTagIds = state.selectedTagIds + newTagId,
-                        updatedAt = System.currentTimeMillis(),
-                        saveStatus = SaveStatus.SAVING
+                        updatedAt = System.currentTimeMillis()
                     )
                 }
                 scheduleAutoSave()
@@ -334,8 +252,7 @@ class NoteEditorViewModel(
                 checklistItems = state.checklistItems.map { item ->
                     if (item.localKey == localKey) item.copy(text = newText) else item
                 },
-                updatedAt = System.currentTimeMillis(),
-                saveStatus = SaveStatus.SAVING
+                updatedAt = System.currentTimeMillis()
             )
         }
         scheduleAutoSave()
@@ -350,8 +267,7 @@ class NoteEditorViewModel(
             val completed = updated.filter { it.isChecked }
             state.copy(
                 checklistItems = uncompleted + completed,
-                updatedAt = System.currentTimeMillis(),
-                saveStatus = SaveStatus.SAVING
+                updatedAt = System.currentTimeMillis()
             )
         }
         scheduleAutoSave()
@@ -375,8 +291,7 @@ class NoteEditorViewModel(
             state.copy(
                 checklistItems = currentList,
                 focusNewItemKey = newItem.localKey,
-                updatedAt = System.currentTimeMillis(),
-                saveStatus = SaveStatus.SAVING
+                updatedAt = System.currentTimeMillis()
             )
         }
         scheduleAutoSave()
@@ -391,8 +306,7 @@ class NoteEditorViewModel(
             val filtered = state.checklistItems.filterNot { it.localKey == localKey }
             state.copy(
                 checklistItems = if (filtered.isEmpty()) listOf(createEmptyItem()) else filtered,
-                updatedAt = System.currentTimeMillis(),
-                saveStatus = SaveStatus.SAVING
+                updatedAt = System.currentTimeMillis()
             )
         }
         scheduleAutoSave()
@@ -413,8 +327,7 @@ class NoteEditorViewModel(
                 state.copy(
                     noteType = NoteType.CHECKLIST,
                     checklistItems = items,
-                    updatedAt = System.currentTimeMillis(),
-                    saveStatus = SaveStatus.SAVING
+                    updatedAt = System.currentTimeMillis()
                 )
             } else {
                 val joinedBody = state.checklistItems
@@ -423,8 +336,7 @@ class NoteEditorViewModel(
                 state.copy(
                     noteType = NoteType.TEXT,
                     body = joinedBody,
-                    updatedAt = System.currentTimeMillis(),
-                    saveStatus = SaveStatus.SAVING
+                    updatedAt = System.currentTimeMillis()
                 )
             }
         }
@@ -435,8 +347,7 @@ class NoteEditorViewModel(
         _uiState.update {
             it.copy(
                 colorIndex = colorIndex,
-                updatedAt = System.currentTimeMillis(),
-                saveStatus = SaveStatus.SAVING
+                updatedAt = System.currentTimeMillis()
             )
         }
         scheduleAutoSave()
@@ -446,8 +357,7 @@ class NoteEditorViewModel(
         _uiState.update {
             it.copy(
                 isPinned = !it.isPinned,
-                updatedAt = System.currentTimeMillis(),
-                saveStatus = SaveStatus.SAVING
+                updatedAt = System.currentTimeMillis()
             )
         }
         scheduleAutoSave()
@@ -484,7 +394,6 @@ class NoteEditorViewModel(
 
         if (state.noteId == 0L && !state.hasContent) {
             isDirty = false
-            _uiState.update { it.copy(saveStatus = SaveStatus.IDLE) }
             return
         }
 
@@ -496,7 +405,6 @@ class NoteEditorViewModel(
             type = state.noteType,
             colorIndex = state.colorIndex,
             isPinned = state.isPinned,
-            folderId = state.folderId,
             createdAt = state.createdAt,
             updatedAt = now
         )
@@ -524,8 +432,7 @@ class NoteEditorViewModel(
         _uiState.update {
             it.copy(
                 noteId = savedId,
-                updatedAt = now,
-                saveStatus = SaveStatus.SAVED
+                updatedAt = now
             )
         }
         backupManager?.triggerAutoBackupAsync()
@@ -554,7 +461,6 @@ class NoteEditorViewModel(
     class Factory(
         private val noteId: Long,
         private val noteType: NoteType,
-        private val initialFolderId: Long? = null,
         private val notesRepository: NotesRepository,
         private val settingsRepository: SettingsRepository,
         private val backupManager: NoteBackupManager? = null
@@ -564,7 +470,6 @@ class NoteEditorViewModel(
             return NoteEditorViewModel(
                 initialNoteId = noteId,
                 initialNoteType = noteType,
-                initialFolderId = initialFolderId,
                 notesRepository = notesRepository,
                 settingsRepository = settingsRepository,
                 backupManager = backupManager

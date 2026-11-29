@@ -26,10 +26,9 @@ class FolioTypeConverters {
         NoteEntity::class,
         ChecklistItemEntity::class,
         TagEntity::class,
-        NoteTagCrossRef::class,
-        FolderEntity::class
+        NoteTagCrossRef::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 @TypeConverters(FolioTypeConverters::class)
@@ -87,6 +86,36 @@ abstract class FolioDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("PRAGMA foreign_keys=OFF")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `notes_new` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `body` TEXT NOT NULL,
+                        `type` TEXT NOT NULL,
+                        `colorIndex` INTEGER NOT NULL,
+                        `isPinned` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `notes_new` (`id`, `title`, `body`, `type`, `colorIndex`, `isPinned`, `createdAt`, `updatedAt`)
+                    SELECT `id`, `title`, `body`, `type`, `colorIndex`, `isPinned`, `createdAt`, `updatedAt` FROM `notes`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `notes`")
+                db.execSQL("ALTER TABLE `notes_new` RENAME TO `notes`")
+                db.execSQL("DROP TABLE IF EXISTS `folders`")
+                db.execSQL("PRAGMA foreign_keys=ON")
+            }
+        }
+
         fun getInstance(context: Context): FolioDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -94,7 +123,7 @@ abstract class FolioDatabase : RoomDatabase() {
                     FolioDatabase::class.java,
                     "folio_notes.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .addCallback(object : Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             super.onCreate(db)
@@ -105,34 +134,6 @@ abstract class FolioDatabase : RoomDatabase() {
                                 dao.insertTag(TagEntity(name = "Work", colorIndex = 2, createdAt = now + 1))
                                 dao.insertTag(TagEntity(name = "Ideas", colorIndex = 3, createdAt = now + 2))
                                 dao.insertTag(TagEntity(name = "Important", colorIndex = 0, createdAt = now + 3))
-
-                                dao.insertFolder(
-                                    FolderEntity(
-                                        name = "Personal",
-                                        iconKey = "home",
-                                        colorIndex = 1,
-                                        sortOrder = 0,
-                                        createdAt = now
-                                    )
-                                )
-                                dao.insertFolder(
-                                    FolderEntity(
-                                        name = "Work",
-                                        iconKey = "work",
-                                        colorIndex = 2,
-                                        sortOrder = 1,
-                                        createdAt = now + 1
-                                    )
-                                )
-                                dao.insertFolder(
-                                    FolderEntity(
-                                        name = "Projects",
-                                        iconKey = "idea",
-                                        colorIndex = 3,
-                                        sortOrder = 2,
-                                        createdAt = now + 2
-                                    )
-                                )
                             }
                         }
                     })

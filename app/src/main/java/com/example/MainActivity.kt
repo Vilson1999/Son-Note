@@ -34,16 +34,14 @@ import com.example.ui.theme.FolioTheme
 
 private object FolioRoutes {
     const val NOTES_LIST = "notes_list"
-    const val NOTE_EDITOR = "note_editor?noteId={noteId}&noteType={noteType}&folderId={folderId}"
+    const val NOTE_EDITOR = "note_editor?noteId={noteId}&noteType={noteType}"
     const val SETTINGS = "settings"
 
     fun editorRoute(
         noteId: Long = 0L,
-        noteType: NoteType = NoteType.TEXT,
-        folderId: Long? = null
+        noteType: NoteType = NoteType.TEXT
     ): String {
-        val safeFolderId = folderId ?: 0L
-        return "note_editor?noteId=$noteId&noteType=${noteType.name}&folderId=$safeFolderId"
+        return "note_editor?noteId=$noteId&noteType=${noteType.name}"
     }
 }
 
@@ -91,18 +89,18 @@ class MainActivity : ComponentActivity() {
                         val listViewModel: NotesListViewModel = viewModel(
                             factory = NotesListViewModel.Factory(
                                 notesRepository = app.notesRepository,
-                                settingsRepository = app.settingsRepository
+                                settingsRepository = app.settingsRepository,
+                                backupManager = app.backupManager
                             )
                         )
                         NotesListScreen(
                             viewModel = listViewModel,
                             noteExporter = app.noteExporter,
-                            onCreateNote = { noteType, folderId ->
+                            onCreateNote = { noteType ->
                                 navController.navigate(
                                     FolioRoutes.editorRoute(
                                         noteId = 0L,
-                                        noteType = noteType,
-                                        folderId = folderId
+                                        noteType = noteType
                                     )
                                 )
                             },
@@ -127,10 +125,6 @@ class MainActivity : ComponentActivity() {
                             navArgument("noteType") {
                                 type = NavType.StringType
                                 defaultValue = NoteType.TEXT.name
-                            },
-                            navArgument("folderId") {
-                                type = NavType.LongType
-                                defaultValue = 0L
                             }
                         )
                     ) { backStackEntry ->
@@ -139,15 +133,12 @@ class MainActivity : ComponentActivity() {
                             ?: NoteType.TEXT.name
                         val noteType = runCatching { NoteType.valueOf(noteTypeName) }
                             .getOrDefault(NoteType.TEXT)
-                        val rawFolderId = backStackEntry.arguments?.getLong("folderId") ?: 0L
-                        val initialFolderId = rawFolderId.takeIf { it > 0L }
 
                         val editorViewModel: NoteEditorViewModel = viewModel(
-                            key = "editor_${noteId}_${noteType.name}_${initialFolderId ?: 0L}",
+                            key = "editor_${noteId}_${noteType.name}",
                             factory = NoteEditorViewModel.Factory(
                                 noteId = noteId,
                                 noteType = noteType,
-                                initialFolderId = initialFolderId,
                                 notesRepository = app.notesRepository,
                                 settingsRepository = app.settingsRepository,
                                 backupManager = app.backupManager

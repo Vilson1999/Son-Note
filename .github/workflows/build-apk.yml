@@ -61,7 +61,9 @@ jobs:
             echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
             echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "SIGNING_MODE=persistent" >> "$GITHUB_ENV"
           else
+            echo "::warning::KEYSTORE_BASE64 secret is not set. Using an ephemeral signing key; configure KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD repository secrets for a consistent developer certificate recognized by Google Play Protect."
             keytool -genkeypair -noprompt -v \
               -keystore "$KEYSTORE_FILE" \
               -storepass androidrelease \
@@ -71,6 +73,7 @@ jobs:
               -dname "CN=Vilson Sonkar, O=Son Note, C=IN"
             echo "STORE_PASSWORD=androidrelease" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=androidrelease" >> "$GITHUB_ENV"
+            echo "SIGNING_MODE=ephemeral" >> "$GITHUB_ENV"
           fi
           echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
 
@@ -79,7 +82,8 @@ jobs:
           gradle assembleRelease -PenableAbiSplits=true \
             -Dorg.gradle.jvmargs="-Xmx4g -Djava.awt.headless=true"
 
-      - name: Rename and Compress APKs
+      - name: Rename & Verify Release APKs for Play Protect
+        id: verify
         run: |
           mkdir -p dist
           VERSION="${{ steps.meta.outputs.version }}"
@@ -90,13 +94,28 @@ jobs:
           find "$APK_DIR" -name "*armeabi-v7a*.apk" -exec cp {} "dist/${APP_NAME}-${VERSION}-Arm.apk" \;
           find "$APK_DIR" -name "*universal*.apk" -exec cp {} "dist/${APP_NAME}-${VERSION}-universal.apk" \;
 
-          cd dist
-          for apk in *.apk; do
-            if [ -f "$apk" ]; then
-              zip -9 "${apk%.apk}.zip" "$apk"
+          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
+          ZIPALIGN="$BUILD_TOOLS_DIR/zipalign"
+          AAPT2="$BUILD_TOOLS_DIR/aapt2"
+
+          CERT_SHA256=""
+          for apk in dist/*.apk; do
+            echo "Verifying $apk ..."
+            "$ZIPALIGN" -c -v 4 "$apk" >/dev/null
+            "$APKSIGNER" verify --verbose --print-certs "$apk"
+            if "$AAPT2" dump badging "$apk" | grep -qE "application-debuggable|testOnly"; then
+              echo "ERROR: Release APK $apk contains debuggable or testOnly flags!"
+              exit 1
+            fi
+            if [ -z "$CERT_SHA256" ]; then
+              CERT_SHA256=$("$APKSIGNER" verify --print-certs "$apk" | grep -m1 "SHA-256 digest:" | awk '{print $NF}')
             fi
           done
-          ls -lh
+
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          echo "cert_sha256=${CERT_SHA256:-unknown}" >> "$GITHUB_OUTPUT"
+          ls -lh dist
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
@@ -109,9 +128,18 @@ jobs:
         with:
           tag_name: ${{ steps.meta.outputs.release_tag }}
           name: Son Note ${{ steps.meta.outputs.version }}
+          body: |
+            ### Son Note ${{ steps.meta.outputs.version }} Release APKs
+            - **ARM64 (Recommended)**: `SonNote-${{ steps.meta.outputs.version }}-Arm64.apk`
+            - **ARMv7 (32-bit)**: `SonNote-${{ steps.meta.outputs.version }}-Arm.apk`
+            - **Universal**: `SonNote-${{ steps.meta.outputs.version }}-universal.apk`
+
+            ### Google Play Protect & Signature Verification
+            - **Signing Certificate SHA-256**: `${{ steps.verify.outputs.cert_sha256 }}`
+            - **APK Signatures**: Verified APK Signature Scheme v2 (`apksigner` & `zipalign` passed)
+            - **Install Note**: When sideloading outside Google Play Store, tap **Scan app** / **More details -> Install anyway** if Google Play Protect prompts to scan the new developer certificate.
           generate_release_notes: true
           draft: false
           prerelease: false
           files: |
-            dist/*.apk
-            dist/*.zip
+            dist/*

@@ -20,12 +20,7 @@ data class NoteWithItems(
             entityColumn = "tagId"
         )
     )
-    val tags: List<TagEntity> = emptyList(),
-    @Relation(
-        parentColumn = "folderId",
-        entityColumn = "id"
-    )
-    val folder: FolderEntity? = null
+    val tags: List<TagEntity> = emptyList()
 ) {
     val sortedItems: List<ChecklistItemEntity>
         get() = items.sortedWith(
