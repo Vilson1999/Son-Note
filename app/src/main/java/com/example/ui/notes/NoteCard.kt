@@ -372,9 +372,8 @@ fun NoteCard(
 
             // Colored Tag Pills (and compact Folder chip in Grid View if assigned)
             val noteTags = noteWithItems.sortedTags
-            val gridFolder = noteWithItems.folder
-            val hasGridFolderChip = isGrid && showFolderBadge && gridFolder != null
-            if (hasGridFolderChip || (settings.showTagsOnCards && noteTags.isNotEmpty())) {
+            val gridFolder = if (isGrid && showFolderBadge) noteWithItems.folder else null
+            if (gridFolder != null || (settings.showTagsOnCards && noteTags.isNotEmpty())) {
                 val maxTagsToShow = if (isGrid) 2 else 3
                 val visibleTags = if (settings.showTagsOnCards) noteTags.take(maxTagsToShow) else emptyList()
                 FlowRow(
@@ -382,7 +381,7 @@ fun NoteCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (hasGridFolderChip && gridFolder != null) {
+                    if (gridFolder != null) {
                         FolderChip(
                             name = gridFolder.name,
                             iconKey = gridFolder.iconKey,

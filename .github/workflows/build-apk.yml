@@ -22,14 +22,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
 
       - name: Extract App Version & Release Tag
         id: meta
@@ -49,14 +51,19 @@ jobs:
 
       - name: Prepare Signing Keystore
         id: sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
-            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > my-upload-key.jks
-            echo "STORE_PASSWORD=${{ secrets.STORE_PASSWORD }}" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> "$GITHUB_ENV"
+          KEYSTORE_FILE="${{ github.workspace }}/my-upload-key.jks"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+            echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
           else
-            keytool -genkeypair -v \
-              -keystore my-upload-key.jks \
+            keytool -genkeypair -noprompt -v \
+              -keystore "$KEYSTORE_FILE" \
               -storepass androidrelease \
               -alias upload \
               -keypass androidrelease \
@@ -65,10 +72,11 @@ jobs:
             echo "STORE_PASSWORD=androidrelease" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=androidrelease" >> "$GITHUB_ENV"
           fi
+          echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
 
       - name: Build Compressed Split Release APKs (ARMv8, ARMv7, Universal)
         run: |
-          ./gradlew assembleRelease -PenableAbiSplits=true \
+          gradle assembleRelease -PenableAbiSplits=true \
             -Dorg.gradle.jvmargs="-Xmx4g -Djava.awt.headless=true"
 
       - name: Rename and Compress APKs
