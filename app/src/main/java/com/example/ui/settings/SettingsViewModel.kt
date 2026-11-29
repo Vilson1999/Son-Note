@@ -181,18 +181,7 @@ class SettingsViewModel(
             } else {
                 backupManager.restoreFromChosenFolder(currentUri)
             }
-            when (result) {
-                is RestoreResult.Success -> {
-                    backupMessage.value = if (result.restoredNotes == 0 && result.restoredTags == 0) {
-                        "All backup notes are already up to date"
-                    } else {
-                        "Restored ${result.restoredNotes} notes & ${result.restoredTags} labels"
-                    }
-                }
-                is RestoreResult.Error -> {
-                    backupMessage.value = result.message
-                }
-            }
+            handleRestoreResult(result)
             isBackupBusy.value = false
         }
     }
@@ -200,19 +189,19 @@ class SettingsViewModel(
     fun restoreFromDocumentUri(uri: Uri) {
         viewModelScope.launch {
             isBackupBusy.value = true
-            when (val result = backupManager.restoreFromDocumentUri(uri)) {
-                is RestoreResult.Success -> {
-                    backupMessage.value = if (result.restoredNotes == 0 && result.restoredTags == 0) {
-                        "All backup notes are already up to date"
-                    } else {
-                        "Restored ${result.restoredNotes} notes & ${result.restoredTags} labels"
-                    }
-                }
-                is RestoreResult.Error -> {
-                    backupMessage.value = result.message
-                }
-            }
+            handleRestoreResult(backupManager.restoreFromDocumentUri(uri))
             isBackupBusy.value = false
+        }
+    }
+
+    private fun handleRestoreResult(result: RestoreResult) {
+        backupMessage.value = when (result) {
+            is RestoreResult.Success -> if (result.restoredNotes == 0 && result.restoredTags == 0) {
+                "All backup notes are already up to date"
+            } else {
+                "Restored ${result.restoredNotes} notes & ${result.restoredTags} labels"
+            }
+            is RestoreResult.Error -> result.message
         }
     }
 

@@ -5,7 +5,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,9 +61,9 @@ import com.example.data.local.ChecklistItemEntity
 import com.example.data.local.NoteType
 import com.example.data.local.NoteWithItems
 import com.example.data.preferences.AppSettings
-import com.example.data.preferences.ThemeMode
 import com.example.ui.components.ColoredTagChip
 import com.example.ui.theme.NotePaperTint
+import com.example.ui.theme.isDarkTheme
 import com.example.util.DateUtils
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
@@ -85,12 +84,7 @@ fun NoteCard(
 ) {
     val note = noteWithItems.note
     val haptic = LocalHapticFeedback.current
-    val systemDark = isSystemInDarkTheme()
-    val isDark = when (settings.themeMode) {
-        ThemeMode.DARK -> true
-        ThemeMode.LIGHT -> false
-        ThemeMode.SYSTEM -> systemDark
-    }
+    val isDark = settings.themeMode.isDarkTheme()
     var menuExpanded by remember { mutableStateOf(false) }
 
     val tint = NotePaperTint.fromIndex(note.colorIndex)

@@ -12,7 +12,6 @@ import com.example.data.local.ChecklistItemEntity
 import com.example.data.local.FolioDatabase
 import com.example.data.local.NoteEntity
 import com.example.data.local.NoteType
-import com.example.data.preferences.NoteFilterType
 import com.example.data.preferences.SettingsRepository
 import com.example.data.preferences.SortOrder
 import com.example.data.repository.NotesRepository
@@ -63,6 +62,13 @@ class FolioNotesTest {
     }
 
     @Test
+    fun `read string resources from context`() {
+        assertEquals("Son Note", context.getString(R.string.app_name))
+        assertEquals("Note", context.getString(R.string.launcher_label))
+        assertEquals("Vilson Sonkar", context.getString(R.string.developer_name))
+    }
+
+    @Test
     fun `save normal note and tick list note sorted by date`() = runTest {
         val olderNoteId = repository.saveNote(
             note = NoteEntity(
@@ -88,8 +94,7 @@ class FolioNotesTest {
         )
 
         val sortedNewest = repository.observeFilteredNotes(
-            sortOrder = SortOrder.UPDATED_DESC,
-            filterType = NoteFilterType.ALL
+            sortOrder = SortOrder.UPDATED_DESC
         ).first()
 
         assertEquals(2, sortedNewest.size)
@@ -123,7 +128,6 @@ class FolioNotesTest {
 
         val workFiltered = repository.observeFilteredNotes(
             sortOrder = SortOrder.UPDATED_DESC,
-            filterType = NoteFilterType.ALL,
             selectedTagId = workTagId
         ).first()
 
@@ -285,8 +289,7 @@ class FolioNotesTest {
 
         SortOrder.entries.forEach { order ->
             val sorted = repository.observeFilteredNotes(
-                sortOrder = order,
-                filterType = NoteFilterType.ALL
+                sortOrder = order
             ).first()
 
             assertEquals(3, sorted.size)

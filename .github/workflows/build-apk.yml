@@ -94,6 +94,13 @@ jobs:
           find "$APK_DIR" -name "*armeabi-v7a*.apk" -exec cp {} "dist/${APP_NAME}-${VERSION}-Arm.apk" \;
           find "$APK_DIR" -name "*universal*.apk" -exec cp {} "dist/${APP_NAME}-${VERSION}-universal.apk" \;
 
+          for arch in Arm64 Arm universal; do
+            if [ ! -s "dist/${APP_NAME}-${VERSION}-${arch}.apk" ]; then
+              echo "ERROR: Expected APK dist/${APP_NAME}-${VERSION}-${arch}.apk was not produced!"
+              exit 1
+            fi
+          done
+
           BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
           APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
           ZIPALIGN="$BUILD_TOOLS_DIR/zipalign"

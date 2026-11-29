@@ -23,12 +23,6 @@ enum class HeadingSize(val label: String) {
     EXTRA_LARGE("Extra Large")
 }
 
-enum class NoteFilterType(val label: String) {
-    ALL("All"),
-    TEXT("Notes"),
-    CHECKLIST("Tick Lists")
-}
-
 enum class SettingFolder(val key: String) {
     APPEARANCE("appearance"),
     LAYOUT_SORTING("layout_sorting"),

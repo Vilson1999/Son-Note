@@ -8,7 +8,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -48,7 +47,6 @@ import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ViewAgenda
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -59,7 +57,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
@@ -88,8 +85,10 @@ import com.example.data.local.NoteWithItems
 import com.example.data.preferences.SortOrder
 import com.example.data.preferences.ThemeMode
 import com.example.data.preferences.ViewMode
+import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.ExportNoteDialog
 import com.example.ui.components.ShareSaveDialogMode
+import com.example.ui.theme.isDarkTheme
 
 private data class ShareSaveRequest(
     val notes: List<NoteWithItems>,
@@ -106,7 +105,6 @@ fun NotesListScreen(
     onOpenSettings: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val systemDark = isSystemInDarkTheme()
 
     var pendingDeleteNote by remember { mutableStateOf<NoteWithItems?>(null) }
     var pendingBatchDeleteCount by remember { mutableStateOf<Int?>(null) }
@@ -143,11 +141,7 @@ fun NotesListScreen(
 
     val readyState = uiState as? NotesListUiState.Ready
     val isSelectionMode = readyState?.isSelectionMode == true
-    val isCurrentlyDark = when (readyState?.settings?.themeMode) {
-        ThemeMode.DARK -> true
-        ThemeMode.LIGHT -> false
-        ThemeMode.SYSTEM, null -> systemDark
-    }
+    val isCurrentlyDark = (readyState?.settings?.themeMode ?: ThemeMode.SYSTEM).isDarkTheme()
     LaunchedEffect(readyState?.settings?.viewMode, readyState?.notes?.isEmpty()) {
         isCreationPillVisible = true
     }
@@ -172,8 +166,9 @@ fun NotesListScreen(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            if (isSelectionMode && readyState != null) {
-                val selectedCount = readyState.selectedNoteIds.size
+            val selectionState = readyState?.takeIf { it.isSelectionMode }
+            if (selectionState != null) {
+                val selectedCount = selectionState.selectedNoteIds.size
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -489,32 +484,15 @@ fun NotesListScreen(
                                             items = pinnedNotes,
                                             key = { it.note.id }
                                         ) { entry ->
-                                            NoteCard(
-                                                noteWithItems = entry,
-                                                settings = state.settings,
+                                            NoteListItemCard(
+                                                entry = entry,
+                                                state = state,
                                                 isGrid = false,
-                                                isSelectionMode = state.isSelectionMode,
-                                                isSelected = entry.note.id in state.selectedNoteIds,
-                                                onClick = {
-                                                    if (state.isSelectionMode) {
-                                                        viewModel.toggleNoteSelection(entry.note.id)
-                                                    } else {
-                                                        onOpenNote(entry.note.id)
-                                                    }
-                                                },
-                                                onLongClick = { viewModel.startSelection(entry.note.id) },
-                                                onTogglePin = {
-                                                    viewModel.togglePin(entry.note.id, entry.note.isPinned)
-                                                },
+                                                viewModel = viewModel,
+                                                onOpenNote = onOpenNote,
                                                 onShareClick = { shareNote(entry) },
                                                 onSaveClick = { saveNoteFile(entry) },
-                                                onDeleteClick = {
-                                                    if (state.settings.confirmBeforeDelete) {
-                                                        pendingDeleteNote = entry
-                                                    } else {
-                                                        viewModel.deleteNote(entry.note.id)
-                                                    }
-                                                },
+                                                onRequestDelete = { pendingDeleteNote = entry },
                                                 modifier = Modifier.animateItem()
                                             )
                                         }
@@ -533,32 +511,15 @@ fun NotesListScreen(
                                         items = unpinnedNotes,
                                         key = { it.note.id }
                                     ) { entry ->
-                                        NoteCard(
-                                            noteWithItems = entry,
-                                            settings = state.settings,
+                                        NoteListItemCard(
+                                            entry = entry,
+                                            state = state,
                                             isGrid = false,
-                                            isSelectionMode = state.isSelectionMode,
-                                            isSelected = entry.note.id in state.selectedNoteIds,
-                                            onClick = {
-                                                if (state.isSelectionMode) {
-                                                    viewModel.toggleNoteSelection(entry.note.id)
-                                                } else {
-                                                    onOpenNote(entry.note.id)
-                                                }
-                                            },
-                                            onLongClick = { viewModel.startSelection(entry.note.id) },
-                                            onTogglePin = {
-                                                viewModel.togglePin(entry.note.id, entry.note.isPinned)
-                                            },
+                                            viewModel = viewModel,
+                                            onOpenNote = onOpenNote,
                                             onShareClick = { shareNote(entry) },
                                             onSaveClick = { saveNoteFile(entry) },
-                                            onDeleteClick = {
-                                                if (state.settings.confirmBeforeDelete) {
-                                                    pendingDeleteNote = entry
-                                                } else {
-                                                    viewModel.deleteNote(entry.note.id)
-                                                }
-                                            },
+                                            onRequestDelete = { pendingDeleteNote = entry },
                                             modifier = Modifier.animateItem()
                                         )
                                     }
@@ -595,32 +556,15 @@ fun NotesListScreen(
                                                 items = pinnedNotes,
                                                 key = { it.note.id }
                                             ) { entry ->
-                                                NoteCard(
-                                                    noteWithItems = entry,
-                                                    settings = state.settings,
+                                                NoteListItemCard(
+                                                    entry = entry,
+                                                    state = state,
                                                     isGrid = true,
-                                                    isSelectionMode = state.isSelectionMode,
-                                                    isSelected = entry.note.id in state.selectedNoteIds,
-                                                    onClick = {
-                                                        if (state.isSelectionMode) {
-                                                            viewModel.toggleNoteSelection(entry.note.id)
-                                                        } else {
-                                                            onOpenNote(entry.note.id)
-                                                        }
-                                                    },
-                                                    onLongClick = { viewModel.startSelection(entry.note.id) },
-                                                    onTogglePin = {
-                                                        viewModel.togglePin(entry.note.id, entry.note.isPinned)
-                                                    },
+                                                    viewModel = viewModel,
+                                                    onOpenNote = onOpenNote,
                                                     onShareClick = { shareNote(entry) },
                                                     onSaveClick = { saveNoteFile(entry) },
-                                                    onDeleteClick = {
-                                                        if (state.settings.confirmBeforeDelete) {
-                                                            pendingDeleteNote = entry
-                                                        } else {
-                                                            viewModel.deleteNote(entry.note.id)
-                                                        }
-                                                    },
+                                                    onRequestDelete = { pendingDeleteNote = entry },
                                                     modifier = Modifier
                                                         .height(rowHeight)
                                                         .animateItem()
@@ -644,32 +588,15 @@ fun NotesListScreen(
                                             items = unpinnedNotes,
                                             key = { it.note.id }
                                         ) { entry ->
-                                            NoteCard(
-                                                noteWithItems = entry,
-                                                settings = state.settings,
+                                            NoteListItemCard(
+                                                entry = entry,
+                                                state = state,
                                                 isGrid = true,
-                                                isSelectionMode = state.isSelectionMode,
-                                                isSelected = entry.note.id in state.selectedNoteIds,
-                                                onClick = {
-                                                    if (state.isSelectionMode) {
-                                                        viewModel.toggleNoteSelection(entry.note.id)
-                                                    } else {
-                                                        onOpenNote(entry.note.id)
-                                                    }
-                                                },
-                                                onLongClick = { viewModel.startSelection(entry.note.id) },
-                                                onTogglePin = {
-                                                    viewModel.togglePin(entry.note.id, entry.note.isPinned)
-                                                },
+                                                viewModel = viewModel,
+                                                onOpenNote = onOpenNote,
                                                 onShareClick = { shareNote(entry) },
                                                 onSaveClick = { saveNoteFile(entry) },
-                                                onDeleteClick = {
-                                                    if (state.settings.confirmBeforeDelete) {
-                                                        pendingDeleteNote = entry
-                                                    } else {
-                                                        viewModel.deleteNote(entry.note.id)
-                                                    }
-                                                },
+                                                onRequestDelete = { pendingDeleteNote = entry },
                                                 modifier = Modifier
                                                     .height(rowHeight)
                                                     .animateItem()
@@ -686,75 +613,27 @@ fun NotesListScreen(
     }
 
     pendingDeleteNote?.let { target ->
-        AlertDialog(
-            onDismissRequest = { pendingDeleteNote = null },
-            title = {
-                Text(
-                    text = stringResource(R.string.delete_confirm_title),
-                    style = MaterialTheme.typography.titleLarge
-                )
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.delete_confirm_title),
+            message = stringResource(R.string.delete_confirm_message),
+            onConfirm = {
+                viewModel.deleteNote(target.note.id)
+                pendingDeleteNote = null
             },
-            text = {
-                Text(
-                    text = stringResource(R.string.delete_confirm_message),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.deleteNote(target.note.id)
-                        pendingDeleteNote = null
-                    }
-                ) {
-                    Text(
-                        text = stringResource(R.string.delete_action),
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteNote = null }) {
-                    Text(text = stringResource(R.string.cancel_action))
-                }
-            }
+            onDismiss = { pendingDeleteNote = null }
         )
     }
 
     pendingBatchDeleteCount?.let { count ->
-        AlertDialog(
-            onDismissRequest = { pendingBatchDeleteCount = null },
-            title = {
-                Text(
-                    text = stringResource(R.string.batch_delete_confirm_title, count),
-                    style = MaterialTheme.typography.titleLarge
-                )
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.batch_delete_confirm_title, count),
+            message = stringResource(R.string.batch_delete_confirm_message, count),
+            confirmTestTag = "confirm_batch_delete_button",
+            onConfirm = {
+                viewModel.deleteSelectedNotes()
+                pendingBatchDeleteCount = null
             },
-            text = {
-                Text(
-                    text = stringResource(R.string.batch_delete_confirm_message, count),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.deleteSelectedNotes()
-                        pendingBatchDeleteCount = null
-                    },
-                    modifier = Modifier.testTag("confirm_batch_delete_button")
-                ) {
-                    Text(
-                        text = stringResource(R.string.delete_action),
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingBatchDeleteCount = null }) {
-                    Text(text = stringResource(R.string.cancel_action))
-                }
-            }
+            onDismiss = { pendingBatchDeleteCount = null }
         )
     }
 
@@ -775,6 +654,46 @@ fun NotesListScreen(
             }
         )
     }
+}
+
+@Composable
+private fun NoteListItemCard(
+    entry: NoteWithItems,
+    state: NotesListUiState.Ready,
+    isGrid: Boolean,
+    viewModel: NotesListViewModel,
+    onOpenNote: (Long) -> Unit,
+    onShareClick: () -> Unit,
+    onSaveClick: () -> Unit,
+    onRequestDelete: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    NoteCard(
+        noteWithItems = entry,
+        settings = state.settings,
+        isGrid = isGrid,
+        isSelectionMode = state.isSelectionMode,
+        isSelected = entry.note.id in state.selectedNoteIds,
+        onClick = {
+            if (state.isSelectionMode) {
+                viewModel.toggleNoteSelection(entry.note.id)
+            } else {
+                onOpenNote(entry.note.id)
+            }
+        },
+        onLongClick = { viewModel.startSelection(entry.note.id) },
+        onTogglePin = { viewModel.togglePin(entry.note.id, entry.note.isPinned) },
+        onShareClick = onShareClick,
+        onSaveClick = onSaveClick,
+        onDeleteClick = {
+            if (state.settings.confirmBeforeDelete) {
+                onRequestDelete()
+            } else {
+                viewModel.deleteNote(entry.note.id)
+            }
+        },
+        modifier = modifier
+    )
 }
 
 @Composable

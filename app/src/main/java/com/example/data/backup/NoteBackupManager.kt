@@ -1,12 +1,8 @@
 package com.example.data.backup
 
-import android.content.ContentUris
-import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
-import android.os.Environment
 import android.provider.DocumentsContract
-import android.provider.MediaStore
 import com.example.data.export.ExportFormat
 import com.example.data.export.NoteExporter
 import com.example.data.local.ChecklistItemEntity
@@ -67,26 +63,7 @@ class NoteBackupManager(
     companion object {
         const val BACKUP_FILE_NAME = "son_note_backup.json"
         const val BACKUP_MIME_TYPE = "application/json"
-        const val DOWNLOADS_FOLDER_NAME = "Son Note"
-        const val DOWNLOADS_DISPLAY_PATH = "Download/Son Note"
-
-        fun buildUniqueNoteFileNames(notes: List<NoteWithItems>): List<Pair<NoteWithItems, String>> {
-            val used = mutableSetOf<String>()
-            return notes.map { entry ->
-                val suggested = NoteExporter.buildSuggestedFileName(entry, ExportFormat.TEXT)
-                val baseName = suggested.removeSuffix(".txt")
-                var candidate = suggested
-                if (!used.add(candidate.lowercase())) {
-                    candidate = "$baseName (${entry.note.id}).txt"
-                    var suffix = 2
-                    while (!used.add(candidate.lowercase())) {
-                        candidate = "$baseName (${entry.note.id}-$suffix).txt"
-                        suffix++
-                    }
-                }
-                entry to candidate
-            }
-        }
+        const val DOWNLOADS_DISPLAY_PATH = StorageFileHelper.DOWNLOADS_DISPLAY_PATH
 
         fun serializeBackupJson(
             notes: List<NoteWithItems>,
@@ -273,11 +250,11 @@ class NoteBackupManager(
                     exportedAt = now
                 )
 
-                val existingFiles = queryDownloadsSonNoteFiles()
+                val existingFiles = StorageFileHelper.queryDownloadsFiles(context)
                 val desiredFiles = LinkedHashMap<String, Pair<String, ByteArray>>()
                 desiredFiles[BACKUP_FILE_NAME] = BACKUP_MIME_TYPE to json.toByteArray(Charsets.UTF_8)
 
-                buildUniqueNoteFileNames(notes).forEach { (entry, fileName) ->
+                StorageFileHelper.buildUniqueFileNames(notes, ExportFormat.TEXT).forEach { (entry, fileName) ->
                     val textBytes = NoteExporter.formatAsPlainText(entry).toByteArray(Charsets.UTF_8)
                     desiredFiles[fileName] = ExportFormat.TEXT.mimeType to textBytes
                 }
@@ -291,11 +268,12 @@ class NoteBackupManager(
 
                 // Write/update backup JSON and individual note .txt files into Download/Son Note
                 desiredFiles.forEach { (fileName, payload) ->
-                    writeDownloadsMediaStoreFile(
-                        existingFiles = existingFiles,
+                    StorageFileHelper.writeDownloadsFile(
+                        context = context,
                         fileName = fileName,
                         mimeType = payload.first,
-                        bytes = payload.second
+                        bytes = payload.second,
+                        existingFiles = existingFiles
                     )
                 }
 
@@ -313,7 +291,7 @@ class NoteBackupManager(
 
     suspend fun restoreFromDownloadsSonNoteFolder(): RestoreResult = withContext(Dispatchers.IO) {
         runCatching {
-            val files = queryDownloadsSonNoteFiles()
+            val files = StorageFileHelper.queryDownloadsFiles(context)
             val backupUri = files[BACKUP_FILE_NAME]
                 ?: return@withContext RestoreResult.Error("No $BACKUP_FILE_NAME found in $DOWNLOADS_DISPLAY_PATH.")
             restoreFromDocumentUri(backupUri)
@@ -335,8 +313,12 @@ class NoteBackupManager(
                     exportedAt = now
                 )
 
-                val docUri = findOrCreateBackupFileInTree(treeUri)
-                    ?: return@withLock BackupResult.Error("Unable to access the selected storage folder.")
+                val docUri = StorageFileHelper.findOrCreateFileInTree(
+                    context = context,
+                    treeUri = treeUri,
+                    fileName = BACKUP_FILE_NAME,
+                    mimeType = BACKUP_MIME_TYPE
+                ) ?: return@withLock BackupResult.Error("Unable to access the selected storage folder.")
 
                 context.contentResolver.openOutputStream(docUri, "wt")?.use { stream ->
                     stream.write(json.toByteArray(Charsets.UTF_8))
@@ -358,7 +340,7 @@ class NoteBackupManager(
     suspend fun restoreFromChosenFolder(treeUriString: String): RestoreResult = withContext(Dispatchers.IO) {
         runCatching {
             val treeUri = Uri.parse(treeUriString)
-            val existingDoc = findExistingBackupFileInTree(treeUri)
+            val existingDoc = StorageFileHelper.findFileInTree(context, treeUri, BACKUP_FILE_NAME)
                 ?: return@withContext RestoreResult.Error("No $BACKUP_FILE_NAME found in this folder.")
             restoreFromDocumentUri(existingDoc)
         }.getOrElse { error ->
@@ -434,119 +416,5 @@ class NoteBackupManager(
             restoredNotes = restoredCount,
             restoredTags = addedTags
         )
-    }
-
-    private fun findExistingBackupFileInTree(treeUri: Uri): Uri? {
-        val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
-
-        val projection = arrayOf(
-            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME
-        )
-
-        context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
-            val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-            val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-            while (cursor.moveToNext()) {
-                val name = if (nameIdx >= 0) cursor.getString(nameIdx) else null
-                if (name == BACKUP_FILE_NAME && idIdx >= 0) {
-                    val docId = cursor.getString(idIdx)
-                    return DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-                }
-            }
-        }
-        return null
-    }
-
-    private fun findOrCreateBackupFileInTree(treeUri: Uri): Uri? {
-        findExistingBackupFileInTree(treeUri)?.let { return it }
-        val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
-        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
-        return DocumentsContract.createDocument(
-            context.contentResolver,
-            parentDocUri,
-            BACKUP_MIME_TYPE,
-            BACKUP_FILE_NAME
-        )
-    }
-
-    private fun queryDownloadsSonNoteFiles(): Map<String, Uri> {
-        val resolver = context.contentResolver
-        val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/$DOWNLOADS_FOLDER_NAME"
-        val projection = arrayOf(
-            MediaStore.Downloads._ID,
-            MediaStore.Downloads.DISPLAY_NAME
-        )
-        val selection = "${MediaStore.Downloads.RELATIVE_PATH} = ? OR ${MediaStore.Downloads.RELATIVE_PATH} = ?"
-        val selectionArgs = arrayOf("$relativePath/", relativePath)
-        val result = LinkedHashMap<String, Uri>()
-        runCatching {
-            resolver.query(
-                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                projection,
-                selection,
-                selectionArgs,
-                null
-            )?.use { cursor ->
-                val idIdx = cursor.getColumnIndex(MediaStore.Downloads._ID)
-                val nameIdx = cursor.getColumnIndex(MediaStore.Downloads.DISPLAY_NAME)
-                while (cursor.moveToNext()) {
-                    if (idIdx >= 0 && nameIdx >= 0) {
-                        val id = cursor.getLong(idIdx)
-                        val name = cursor.getString(nameIdx) ?: continue
-                        val uri = ContentUris.withAppendedId(
-                            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                            id
-                        )
-                        result[name] = uri
-                    }
-                }
-            }
-        }
-        return result
-    }
-
-    private fun writeDownloadsMediaStoreFile(
-        existingFiles: Map<String, Uri>,
-        fileName: String,
-        mimeType: String,
-        bytes: ByteArray
-    ) {
-        val resolver = context.contentResolver
-        val existingUri = existingFiles[fileName]
-        if (existingUri != null) {
-            val updated = runCatching {
-                resolver.openOutputStream(existingUri, "wt")?.use { stream ->
-                    stream.write(bytes)
-                    stream.flush()
-                } ?: error("Null output stream")
-            }.isSuccess
-            if (updated) return
-            runCatching { resolver.delete(existingUri, null, null) }
-        }
-
-        val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/$DOWNLOADS_FOLDER_NAME"
-        val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-            put(MediaStore.Downloads.MIME_TYPE, mimeType)
-            put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
-            put(MediaStore.Downloads.IS_PENDING, 1)
-        }
-        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: error("Could not create $fileName in $DOWNLOADS_DISPLAY_PATH.")
-        try {
-            resolver.openOutputStream(uri, "w")?.use { stream ->
-                stream.write(bytes)
-                stream.flush()
-            } ?: error("Could not open $fileName for writing.")
-            val publishValues = ContentValues().apply {
-                put(MediaStore.Downloads.IS_PENDING, 0)
-            }
-            resolver.update(uri, publishValues, null, null)
-        } catch (t: Throwable) {
-            runCatching { resolver.delete(uri, null, null) }
-            throw t
-        }
     }
 }

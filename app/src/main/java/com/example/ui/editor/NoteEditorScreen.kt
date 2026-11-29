@@ -7,7 +7,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,7 +46,6 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -58,7 +56,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -92,12 +89,13 @@ import com.example.data.export.NoteExporter
 import com.example.data.local.NoteType
 import com.example.data.local.NoteWithItems
 import com.example.data.preferences.HeadingSize
-import com.example.data.preferences.ThemeMode
 import com.example.ui.components.ColoredTagChip
+import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.ExportNoteDialog
 import com.example.ui.components.TagPickerDialog
 import com.example.ui.theme.NewsreaderFontFamily
 import com.example.ui.theme.NotePaperTint
+import com.example.ui.theme.isDarkTheme
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -118,12 +116,7 @@ fun NoteEditorScreen(
     var exportSnapshot by remember { mutableStateOf<NoteWithItems?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
-    val systemDark = isSystemInDarkTheme()
-    val isDark = when (settings.themeMode) {
-        ThemeMode.DARK -> true
-        ThemeMode.LIGHT -> false
-        ThemeMode.SYSTEM -> systemDark
-    }
+    val isDark = settings.themeMode.isDarkTheme()
 
     val paperTint = NotePaperTint.fromIndex(uiState.colorIndex)
     val editorBackground by animateColorAsState(
@@ -599,38 +592,14 @@ fun NoteEditorScreen(
     }
 
     if (showDeleteConfirm) {
-        AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            title = {
-                Text(
-                    text = stringResource(R.string.delete_confirm_title),
-                    style = MaterialTheme.typography.titleLarge
-                )
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.delete_confirm_title),
+            message = stringResource(R.string.delete_confirm_message),
+            onConfirm = {
+                showDeleteConfirm = false
+                viewModel.deleteCurrentNote(onNavigateBack)
             },
-            text = {
-                Text(
-                    text = stringResource(R.string.delete_confirm_message),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeleteConfirm = false
-                        viewModel.deleteCurrentNote(onNavigateBack)
-                    }
-                ) {
-                    Text(
-                        text = stringResource(R.string.delete_action),
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text(text = stringResource(R.string.cancel_action))
-                }
-            }
+            onDismiss = { showDeleteConfirm = false }
         )
     }
 
@@ -652,7 +621,7 @@ fun NoteEditorScreen(
 
     exportSnapshot?.let { snapshot ->
         ExportNoteDialog(
-            noteWithItems = snapshot,
+            notes = listOf(snapshot),
             noteExporter = noteExporter,
             isDark = isDark,
             backupFolderUri = settings.backupFolderUri,
