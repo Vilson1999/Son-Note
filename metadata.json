@@ -1,0 +1,6 @@
+{
+  "name": "Son Note",
+  "description": "Son Note by Vilson Sonkar — private offline notes and tick-list app with colored labels, search, light/dark mode, and local storage backup.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

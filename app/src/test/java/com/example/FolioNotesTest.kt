@@ -1,0 +1,410 @@
+package com.example
+
+import android.content.Context
+import android.content.pm.PackageManager
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.backup.NoteBackupManager
+import com.example.data.backup.RestoreResult
+import com.example.data.export.ExportFormat
+import com.example.data.export.NoteExporter
+import com.example.data.local.ChecklistItemEntity
+import com.example.data.local.FolioDatabase
+import com.example.data.local.NoteEntity
+import com.example.data.local.NoteType
+import com.example.data.preferences.FolderFilter
+import com.example.data.preferences.NoteFilterType
+import com.example.data.preferences.SettingsRepository
+import com.example.data.preferences.SortOrder
+import com.example.data.repository.NotesRepository
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class FolioNotesTest {
+
+    private lateinit var context: Context
+    private lateinit var db: FolioDatabase
+    private lateinit var repository: NotesRepository
+
+    @Before
+    fun setup() {
+        context = ApplicationProvider.getApplicationContext()
+        db = Room.inMemoryDatabaseBuilder(context, FolioDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        repository = NotesRepository(db.noteDao())
+    }
+
+    @After
+    fun teardown() {
+        db.close()
+    }
+
+    @Test
+    fun `manifest declares zero internet or notification permissions`() {
+        val packageInfo = context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_PERMISSIONS
+        )
+        val permissions = packageInfo.requestedPermissions?.toList().orEmpty()
+        assertFalse(permissions.contains(android.Manifest.permission.INTERNET))
+        assertFalse(permissions.contains(android.Manifest.permission.ACCESS_NETWORK_STATE))
+        assertFalse(permissions.contains("android.permission.POST_NOTIFICATIONS"))
+    }
+
+    @Test
+    fun `save normal note and tick list note sorted by date`() = runTest {
+        val olderNoteId = repository.saveNote(
+            note = NoteEntity(
+                title = "Morning Journal",
+                body = "Quiet coffee and planning.",
+                type = NoteType.TEXT,
+                createdAt = 1000L,
+                updatedAt = 1000L
+            ),
+            items = emptyList()
+        )
+        val newerChecklistId = repository.saveNote(
+            note = NoteEntity(
+                title = "Groceries",
+                type = NoteType.CHECKLIST,
+                createdAt = 2000L,
+                updatedAt = 2000L
+            ),
+            items = listOf(
+                ChecklistItemEntity(text = "Oat milk", isChecked = false),
+                ChecklistItemEntity(text = "Sourdough", isChecked = true)
+            )
+        )
+
+        val sortedNewest = repository.observeFilteredNotes(
+            query = "",
+            sortOrder = SortOrder.UPDATED_DESC,
+            filterType = NoteFilterType.ALL
+        ).first()
+
+        assertEquals(2, sortedNewest.size)
+        assertEquals(newerChecklistId, sortedNewest[0].note.id)
+        assertEquals(olderNoteId, sortedNewest[1].note.id)
+        assertEquals(1, sortedNewest[0].checkedCount)
+    }
+
+    @Test
+    fun `search filters across note body and checklist items`() = runTest {
+        repository.saveNote(
+            note = NoteEntity(
+                title = "Reading List",
+                body = "The Pragmatic Programmer",
+                type = NoteType.TEXT
+            ),
+            items = emptyList()
+        )
+        repository.saveNote(
+            note = NoteEntity(
+                title = "Weekend Errands",
+                type = NoteType.CHECKLIST
+            ),
+            items = listOf(
+                ChecklistItemEntity(text = "Pick up espresso beans", isChecked = false)
+            )
+        )
+
+        val matchesChecklistItem = repository.observeFilteredNotes(
+            query = "espresso",
+            sortOrder = SortOrder.UPDATED_DESC,
+            filterType = NoteFilterType.ALL
+        ).first()
+
+        assertEquals(1, matchesChecklistItem.size)
+        assertEquals("Weekend Errands", matchesChecklistItem.first().note.title)
+    }
+
+    @Test
+    fun `assign colored tags filter by tag and search by tag name`() = runTest {
+        val workTagId = repository.createTag(name = "Work", colorIndex = 2)
+        val personalTagId = repository.createTag(name = "Personal", colorIndex = 1)
+
+        val workNoteId = repository.saveNote(
+            note = NoteEntity(
+                title = "Sprint Notes",
+                body = "Review API design",
+                type = NoteType.TEXT
+            ),
+            items = emptyList(),
+            tagIds = listOf(workTagId)
+        )
+        repository.saveNote(
+            note = NoteEntity(
+                title = "Grocery Run",
+                type = NoteType.CHECKLIST
+            ),
+            items = listOf(ChecklistItemEntity(text = "Apples", isChecked = false)),
+            tagIds = listOf(personalTagId)
+        )
+
+        val workFiltered = repository.observeFilteredNotes(
+            query = "",
+            sortOrder = SortOrder.UPDATED_DESC,
+            filterType = NoteFilterType.ALL,
+            selectedTagId = workTagId
+        ).first()
+
+        assertEquals(1, workFiltered.size)
+        assertEquals(workNoteId, workFiltered.first().note.id)
+        assertEquals(listOf("Work"), workFiltered.first().tags.map { it.name })
+
+        val searchByTagName = repository.observeFilteredNotes(
+            query = "personal",
+            sortOrder = SortOrder.UPDATED_DESC,
+            filterType = NoteFilterType.ALL
+        ).first()
+
+        assertEquals(1, searchByTagName.size)
+        assertEquals("Grocery Run", searchByTagName.first().note.title)
+
+        repository.deleteTag(workTagId)
+        val afterTagDelete = repository.getNoteWithItems(workNoteId)
+        assertTrue(afterTagDelete != null)
+        assertTrue(afterTagDelete!!.tags.isEmpty())
+    }
+
+    @Test
+    fun `folders group related notes filter cleanly and unassign on folder delete`() = runTest {
+        val workFolderId = repository.createFolder(name = "Work", iconKey = "work", colorIndex = 2)
+        val studyFolderId = repository.createFolder(name = "Study", iconKey = "school", colorIndex = 4)
+
+        val workNoteId = repository.saveNote(
+            note = NoteEntity(
+                title = "Architecture Spec",
+                body = "Local-first architecture",
+                type = NoteType.TEXT,
+                folderId = workFolderId
+            ),
+            items = emptyList()
+        )
+        val unfiledNoteId = repository.saveNote(
+            note = NoteEntity(
+                title = "Quick Thought",
+                body = "Buy notebooks",
+                type = NoteType.TEXT,
+                folderId = null
+            ),
+            items = emptyList()
+        )
+        repository.moveNoteToFolder(noteId = unfiledNoteId, folderId = studyFolderId)
+        repository.moveNoteToFolder(noteId = unfiledNoteId, folderId = null)
+
+        val inWork = repository.observeFilteredNotes(
+            query = "",
+            sortOrder = SortOrder.UPDATED_DESC,
+            filterType = NoteFilterType.ALL,
+            folderFilter = FolderFilter.Folder(workFolderId)
+        ).first()
+        assertEquals(1, inWork.size)
+        assertEquals(workNoteId, inWork.first().note.id)
+        assertEquals("Work", inWork.first().folder?.name)
+
+        val unfiled = repository.observeFilteredNotes(
+            query = "",
+            sortOrder = SortOrder.UPDATED_DESC,
+            filterType = NoteFilterType.ALL,
+            folderFilter = FolderFilter.Unfiled
+        ).first()
+        assertEquals(1, unfiled.size)
+        assertEquals(unfiledNoteId, unfiled.first().note.id)
+
+        // Search by folder name
+        val searchByFolder = repository.observeFilteredNotes(
+            query = "work",
+            sortOrder = SortOrder.UPDATED_DESC,
+            filterType = NoteFilterType.ALL
+        ).first()
+        assertEquals(1, searchByFolder.size)
+        assertEquals(workNoteId, searchByFolder.first().note.id)
+
+        // Deleting folder keeps the note intact as unfiled
+        repository.deleteFolder(workFolderId)
+        val noteAfterFolderDelete = repository.getNoteWithItems(workNoteId)
+        assertTrue(noteAfterFolderDelete != null)
+        assertNull(noteAfterFolderDelete!!.note.folderId)
+    }
+
+    @Test
+    fun `backup json serialization and restore roundtrip preserves notes checklists tags and folders`() = runTest {
+        val folderId = repository.createFolder(name = "Trips", iconKey = "star", colorIndex = 3)
+        val tagId = repository.createTag(name = "Travel", colorIndex = 5)
+        repository.saveNote(
+            note = NoteEntity(
+                title = "Packing List",
+                type = NoteType.CHECKLIST,
+                isPinned = true,
+                folderId = folderId,
+                createdAt = 5000L,
+                updatedAt = 6000L
+            ),
+            items = listOf(
+                ChecklistItemEntity(text = "Passport", isChecked = true, sortOrder = 0),
+                ChecklistItemEntity(text = "Charger", isChecked = false, sortOrder = 1)
+            ),
+            tagIds = listOf(tagId)
+        )
+
+        val notesBefore = repository.allNotesFlow.first()
+        val tagsBefore = repository.allTagsFlow.first()
+        val foldersBefore = repository.allFoldersFlow.first()
+        val json = NoteBackupManager.serializeBackupJson(notesBefore, tagsBefore, foldersBefore)
+
+        // Restore into a fresh database
+        val freshDb = Room.inMemoryDatabaseBuilder(context, FolioDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val freshRepo = NotesRepository(freshDb.noteDao())
+        val freshSettings = SettingsRepository(context)
+        val backupManager = NoteBackupManager(context, freshRepo, freshSettings)
+
+        val restoreResult = backupManager.restoreFromJsonString(json)
+        assertTrue(restoreResult is RestoreResult.Success)
+        val success = restoreResult as RestoreResult.Success
+        assertEquals(1, success.restoredNotes)
+        assertEquals(1, success.restoredTags)
+
+        val restoredNotes = freshRepo.allNotesFlow.first()
+        assertEquals(1, restoredNotes.size)
+        assertEquals("Packing List", restoredNotes.first().note.title)
+        assertEquals(2, restoredNotes.first().items.size)
+        assertEquals(listOf("Travel"), restoredNotes.first().tags.map { it.name })
+        assertEquals("Trips", restoredNotes.first().folder?.name)
+        freshDb.close()
+    }
+
+    @Test
+    fun `export renders valid plain text pdf and png image outputs`() = runTest {
+        val folderId = repository.createFolder(name = "Projects", iconKey = "idea", colorIndex = 1)
+        val tagId = repository.createTag(name = "Urgent", colorIndex = 0)
+        val noteId = repository.saveNote(
+            note = NoteEntity(
+                title = "Launch Checklist",
+                type = NoteType.CHECKLIST,
+                folderId = folderId,
+                colorIndex = 1
+            ),
+            items = listOf(
+                ChecklistItemEntity(text = "Verify offline export", isChecked = false, sortOrder = 0),
+                ChecklistItemEntity(text = "Finalize app icon", isChecked = true, sortOrder = 1)
+            ),
+            tagIds = listOf(tagId)
+        )
+
+        val loaded = repository.getNoteWithItems(noteId)!!
+
+        // Plain Text
+        val plainText = NoteExporter.formatAsPlainText(loaded)
+        assertTrue(plainText.contains("Launch Checklist"))
+        assertTrue(plainText.contains("Folder: Projects"))
+        assertTrue(plainText.contains("Labels: Urgent"))
+        assertTrue(plainText.contains("[ ] Verify offline export"))
+        assertTrue(plainText.contains("[x] Finalize app icon"))
+
+        // PDF
+        val pdfBytes = NoteExporter.renderPdfBytes(loaded)
+        assertTrue(pdfBytes.size > 100)
+        val pdfHeader = String(pdfBytes.copyOfRange(0, 5), Charsets.US_ASCII)
+        assertEquals("%PDF-", pdfHeader)
+
+        // PNG Image
+        val pngBytes = NoteExporter.renderImageBytes(loaded, isDark = false)
+        assertTrue(pngBytes.size > 100)
+        assertEquals(0x89.toByte(), pngBytes[0])
+        assertEquals(0x50.toByte(), pngBytes[1]) // 'P'
+        assertEquals(0x4E.toByte(), pngBytes[2]) // 'N'
+        assertEquals(0x47.toByte(), pngBytes[3]) // 'G'
+
+        // Filename suggestion
+        assertEquals(
+            "Launch Checklist.pdf",
+            NoteExporter.buildSuggestedFileName(loaded, ExportFormat.PDF)
+        )
+    }
+
+    @Test
+    fun `completed checklist items move below uncompleted items`() = runTest {
+        val noteId = repository.saveNote(
+            note = NoteEntity(
+                title = "Daily Tasks",
+                type = NoteType.CHECKLIST
+            ),
+            items = listOf(
+                ChecklistItemEntity(text = "Done task", isChecked = true, sortOrder = 0),
+                ChecklistItemEntity(text = "Pending task", isChecked = false, sortOrder = 1)
+            )
+        )
+
+        val loaded = repository.getNoteWithItems(noteId)!!
+        assertEquals(listOf("Pending task", "Done task"), loaded.sortedItems.map { it.text })
+    }
+
+    @Test
+    fun `pinned notes stay at top regardless of creation date or sort order`() = runTest {
+        val oldestId = repository.saveNote(
+            note = NoteEntity(
+                title = "Alpha Old Important",
+                body = "Pin me",
+                type = NoteType.TEXT,
+                isPinned = false,
+                createdAt = 100L,
+                updatedAt = 100L
+            ),
+            items = emptyList()
+        )
+        val middleId = repository.saveNote(
+            note = NoteEntity(
+                title = "Beta Recent",
+                body = "Normal note",
+                type = NoteType.TEXT,
+                isPinned = false,
+                createdAt = 5000L,
+                updatedAt = 5000L
+            ),
+            items = emptyList()
+        )
+        val newestId = repository.saveNote(
+            note = NoteEntity(
+                title = "Gamma Newest",
+                body = "Latest note",
+                type = NoteType.TEXT,
+                isPinned = false,
+                createdAt = 9000L,
+                updatedAt = 9000L
+            ),
+            items = emptyList()
+        )
+
+        // Pin the oldest note
+        repository.togglePin(noteId = oldestId, currentlyPinned = false)
+
+        SortOrder.entries.forEach { order ->
+            val sorted = repository.observeFilteredNotes(
+                query = "",
+                sortOrder = order,
+                filterType = NoteFilterType.ALL
+            ).first()
+
+            assertEquals(3, sorted.size)
+            assertEquals("Pinned note should stay first for $order", oldestId, sorted[0].note.id)
+            assertTrue(sorted[0].note.isPinned)
+            assertTrue(sorted[1].note.id == middleId || sorted[1].note.id == newestId)
+        }
+    }
+}

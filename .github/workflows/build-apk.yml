@@ -1,0 +1,109 @@
+name: Build and Release APKs
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag (e.g. v1.0)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Extract App Version & Release Tag
+        id: meta
+        run: |
+          VERSION=$(grep 'versionName' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          VERSION="${VERSION:-1.0}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${{ github.ref_name }}"
+          elif [[ -n "${{ github.event.inputs.release_tag }}" ]]; then
+            TAG="${{ github.event.inputs.release_tag }}"
+          else
+            TAG="v${VERSION}"
+          fi
+          echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare Signing Keystore
+        id: sign
+        run: |
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > my-upload-key.jks
+            echo "STORE_PASSWORD=${{ secrets.STORE_PASSWORD }}" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> "$GITHUB_ENV"
+          else
+            keytool -genkeypair -v \
+              -keystore my-upload-key.jks \
+              -storepass androidrelease \
+              -alias upload \
+              -keypass androidrelease \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Vilson Sonkar, O=Son Note, C=IN"
+            echo "STORE_PASSWORD=androidrelease" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=androidrelease" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build Compressed Split Release APKs (ARMv8, ARMv7, Universal)
+        run: |
+          ./gradlew assembleRelease -PenableAbiSplits=true \
+            -Dorg.gradle.jvmargs="-Xmx4g -Djava.awt.headless=true"
+
+      - name: Rename and Compress APKs
+        run: |
+          mkdir -p dist
+          VERSION="${{ steps.meta.outputs.version }}"
+          APP_NAME="SonNote"
+          APK_DIR="app/build/outputs/apk/release"
+
+          find "$APK_DIR" -name "*arm64-v8a*.apk" -exec cp {} "dist/${APP_NAME}-${VERSION}-Arm64.apk" \;
+          find "$APK_DIR" -name "*armeabi-v7a*.apk" -exec cp {} "dist/${APP_NAME}-${VERSION}-Arm.apk" \;
+          find "$APK_DIR" -name "*universal*.apk" -exec cp {} "dist/${APP_NAME}-${VERSION}-universal.apk" \;
+
+          cd dist
+          for apk in *.apk; do
+            if [ -f "$apk" ]; then
+              zip -9 "${apk%.apk}.zip" "$apk"
+            fi
+          done
+          ls -lh
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SonNote-${{ steps.meta.outputs.version }}-APKs
+          path: dist/*
+
+      - name: Create or Update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.release_tag }}
+          name: Son Note ${{ steps.meta.outputs.version }}
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+          files: |
+            dist/*.apk
+            dist/*.zip

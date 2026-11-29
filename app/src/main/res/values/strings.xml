@@ -1,0 +1,33 @@
+<resources>
+    <string name="app_name">Son Note</string>
+    <string name="launcher_label">Note</string>
+    <string name="developer_name">Vilson Sonkar</string>
+    <string name="search_notes_hint">Search notes &amp; checklists…</string>
+    <string name="clear_search">Clear search</string>
+    <string name="toggle_theme">Switch light or dark theme</string>
+    <string name="toggle_view_grid">Switch to grid view</string>
+    <string name="toggle_view_list">Switch to list view</string>
+    <string name="open_settings">Open settings</string>
+    <string name="new_note">New Note</string>
+    <string name="new_checklist">Tick List</string>
+    <string name="empty_notes_title">A quiet page awaits</string>
+    <string name="empty_notes_subtitle">Tap below to write a note or create a tick list. Everything stays privately on your device.</string>
+    <string name="empty_search_title">No matching notes</string>
+    <string name="empty_search_subtitle">Try another keyword or clear your search filter.</string>
+    <string name="untitled_note">Untitled</string>
+    <string name="editor_heading_hint">Heading…</string>
+    <string name="editor_body_hint">Start writing your note…</string>
+    <string name="editor_add_item">Add tick item…</string>
+    <string name="back_cd">Navigate back</string>
+    <string name="save_note_cd">Save note</string>
+    <string name="delete_note_cd">Delete note</string>
+    <string name="pin_note_cd">Pin note</string>
+    <string name="unpin_note_cd">Unpin note</string>
+    <string name="settings_title">Settings</string>
+    <string name="saved_label">Saved</string>
+    <string name="delete_confirm_title">Delete this note?</string>
+    <string name="delete_confirm_message">This note will be permanently removed from your device.</string>
+    <string name="delete_action">Delete</string>
+    <string name="cancel_action">Cancel</string>
+    <string name="offline_badge">100% Offline • No Internet • No Background</string>
+</resources>
