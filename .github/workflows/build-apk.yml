@@ -5,7 +5,9 @@ on:
     branches:
       - '**'
     tags:
-      - 'v*'
+      - '*'
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       release_tag:
@@ -16,9 +18,15 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -42,7 +50,9 @@ jobs:
           VERSION="${VERSION:-1.0}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
-          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+          if [[ "${{ github.event_name }}" == "release" && -n "${{ github.event.release.tag_name }}" ]]; then
+            TAG="${{ github.event.release.tag_name }}"
+          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
             TAG="${{ github.ref_name }}"
           elif [[ -n "${{ github.event.inputs.release_tag }}" ]]; then
             TAG="${{ github.event.inputs.release_tag }}"
@@ -50,6 +60,7 @@ jobs:
             TAG="v${VERSION}"
           fi
           echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved version=${VERSION}, tag=${TAG}"
 
       - name: Prepare Signing Keystore
         id: sign
@@ -59,13 +70,13 @@ jobs:
           SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           KEYSTORE_FILE="${{ github.workspace }}/my-upload-key.jks"
-          if [ -n "$KEYSTORE_BASE64" ]; then
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
             echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
             echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
             echo "SIGNING_MODE=persistent" >> "$GITHUB_ENV"
           else
-            echo "::warning::KEYSTORE_BASE64 secret is not set. Using an ephemeral signing key; configure KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD repository secrets for a consistent developer certificate recognized by Google Play Protect."
+            echo "::warning::Signing secrets not configured. Using an ephemeral signing key; set KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD repository secrets for a consistent developer certificate."
             keytool -genkeypair -noprompt -v \
               -keystore "$KEYSTORE_FILE" \
               -storepass androidrelease \
@@ -93,9 +104,16 @@ jobs:
           APP_NAME="SonNote"
           APK_DIR="app/build/outputs/apk/release"
 
-          find "$APK_DIR" -name "*armeabi-v7a*.apk" -exec cp {} "dist/${APP_NAME}-${VERSION}-Arm.apk" \;
-          find "$APK_DIR" -name "*arm64-v8a*.apk" -exec cp {} "dist/${APP_NAME}-${VERSION}-Arm64.apk" \;
-          find "$APK_DIR" -name "*universal*.apk" -exec cp {} "dist/${APP_NAME}-${VERSION}-universal.apk" \;
+          echo "Built APK outputs:"
+          ls -lh "$APK_DIR"
+
+          ARM_APK=$(find "$APK_DIR" -maxdepth 2 -name "*armeabi-v7a*.apk" | head -n 1)
+          ARM64_APK=$(find "$APK_DIR" -maxdepth 2 -name "*arm64-v8a*.apk" | head -n 1)
+          UNIV_APK=$(find "$APK_DIR" -maxdepth 2 -name "*universal*.apk" | head -n 1)
+
+          [ -n "$ARM_APK" ] && cp "$ARM_APK" "dist/${APP_NAME}-${VERSION}-Arm.apk"
+          [ -n "$ARM64_APK" ] && cp "$ARM64_APK" "dist/${APP_NAME}-${VERSION}-Arm64.apk"
+          [ -n "$UNIV_APK" ] && cp "$UNIV_APK" "dist/${APP_NAME}-${VERSION}-universal.apk"
 
           for arch in Arm Arm64 universal; do
             if [ ! -s "dist/${APP_NAME}-${VERSION}-${arch}.apk" ]; then
@@ -104,7 +122,8 @@ jobs:
             fi
           done
 
-          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BUILD_TOOLS_DIR=$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)
           APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
           ZIPALIGN="$BUILD_TOOLS_DIR/zipalign"
           AAPT2="$BUILD_TOOLS_DIR/aapt2"
@@ -139,28 +158,64 @@ jobs:
             fi
           done
 
+          rm -f dist/*.idsig
           echo "cert_sha256=${CERT_SHA256:-unknown}" >> "$GITHUB_OUTPUT"
           sha256sum dist/*.apk
           ls -lh dist
 
-      - name: Create or Update GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.meta.outputs.release_tag }}
-          name: Son Note ${{ steps.meta.outputs.version }}
-          body: |
-            ### Son Note ${{ steps.meta.outputs.version }} Release APKs
-            - **ARM (32-bit)**: `SonNote-${{ steps.meta.outputs.version }}-Arm.apk`
-            - **ARM64 (64-bit, Recommended)**: `SonNote-${{ steps.meta.outputs.version }}-Arm64.apk`
-            - **Universal**: `SonNote-${{ steps.meta.outputs.version }}-universal.apk`
+      - name: Create or Update GitHub Release & Upload Separate APKs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.release_tag }}"
+          VERSION="${{ steps.meta.outputs.version }}"
+          SHA256="${{ steps.verify.outputs.cert_sha256 }}"
 
-            ### Google Play Protect & Signature Verification
-            - **Signing Certificate SHA-256**: `${{ steps.verify.outputs.cert_sha256 }}`
-            - **APK Signatures**: Verified APK Signature Schemes v1, v2, and v3 (`apksigner` & `zipalign` passed)
-            - **Permissions**: 100% offline with zero network or broad storage permissions verified via `aapt2`
-          generate_release_notes: true
-          make_latest: true
-          draft: false
-          prerelease: false
-          files: |
-            dist/*.apk
+          ARM_FILE="dist/SonNote-${VERSION}-Arm.apk"
+          ARM64_FILE="dist/SonNote-${VERSION}-Arm64.apk"
+          UNIV_FILE="dist/SonNote-${VERSION}-universal.apk"
+
+          for f in "$ARM_FILE" "$ARM64_FILE" "$UNIV_FILE"; do
+            if [ ! -s "$f" ]; then
+              echo "ERROR: Missing APK file for release upload: $f"
+              exit 1
+            fi
+          done
+
+          sed 's/^          //' > /tmp/release_notes.md <<EOF
+          ### Son Note ${VERSION} Release APKs
+          - **ARM (32-bit)**: \`SonNote-${VERSION}-Arm.apk\`
+          - **ARM64 (64-bit, Recommended)**: \`SonNote-${VERSION}-Arm64.apk\`
+          - **Universal**: \`SonNote-${VERSION}-universal.apk\`
+
+          ### Google Play Protect & Signature Verification
+          - **Signing Certificate SHA-256**: \`${SHA256}\`
+          - **APK Signatures**: Verified APK Signature Schemes v1, v2, and v3 (\`apksigner\` & \`zipalign\` passed)
+          - **Permissions**: 100% offline with zero network or broad storage permissions verified via \`aapt2\`
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists — uploading separate APKs with --clobber..."
+            gh release upload "$TAG" "$ARM_FILE" "$ARM64_FILE" "$UNIV_FILE" --clobber
+            gh release edit "$TAG" \
+              --title "Son Note ${VERSION}" \
+              --notes-file /tmp/release_notes.md \
+              --latest
+          else
+            echo "Creating release $TAG and uploading separate APKs..."
+            gh release create "$TAG" "$ARM_FILE" "$ARM64_FILE" "$UNIV_FILE" \
+              --target "${{ github.sha }}" \
+              --title "Son Note ${VERSION}" \
+              --notes-file /tmp/release_notes.md \
+              --latest
+          fi
+
+          echo "Verifying uploaded release assets on $TAG:"
+          ASSETS=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+          echo "$ASSETS"
+          for expected in "SonNote-${VERSION}-Arm.apk" "SonNote-${VERSION}-Arm64.apk" "SonNote-${VERSION}-universal.apk"; do
+            if ! echo "$ASSETS" | grep -qx "$expected"; then
+              echo "ERROR: Asset $expected did not appear on release $TAG!"
+              exit 1
+            fi
+          done
