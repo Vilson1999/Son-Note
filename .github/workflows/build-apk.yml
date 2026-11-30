@@ -108,11 +108,27 @@ jobs:
 
           CERT_SHA256=""
           for apk in dist/*.apk; do
-            echo "Verifying $apk ..."
+            echo "Signing & verifying $apk for Play Protect..."
+            "$ZIPALIGN" -f -p 4 "$apk" "${apk}.aligned"
+            mv "${apk}.aligned" "$apk"
+            "$APKSIGNER" sign \
+              --ks "${{ env.KEYSTORE_PATH }}" \
+              --ks-key-alias upload \
+              --ks-pass "env:STORE_PASSWORD" \
+              --key-pass "env:KEY_PASSWORD" \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
+              --min-sdk-version 29 \
+              "$apk"
             "$ZIPALIGN" -c -v 4 "$apk" >/dev/null
             "$APKSIGNER" verify --verbose --print-certs "$apk"
             if "$AAPT2" dump badging "$apk" | grep -qE "application-debuggable|testOnly"; then
               echo "ERROR: Release APK $apk contains debuggable or testOnly flags!"
+              exit 1
+            fi
+            if "$AAPT2" dump permissions "$apk" | grep -qE "INTERNET|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|REQUEST_INSTALL_PACKAGES|SYSTEM_ALERT_WINDOW|QUERY_ALL_PACKAGES"; then
+              echo "ERROR: Release APK $apk contains restricted permissions!"
               exit 1
             fi
             if [ -z "$CERT_SHA256" ]; then
@@ -143,8 +159,8 @@ jobs:
 
             ### Google Play Protect & Signature Verification
             - **Signing Certificate SHA-256**: `${{ steps.verify.outputs.cert_sha256 }}`
-            - **APK Signatures**: Verified APK Signature Scheme v2 (`apksigner` & `zipalign` passed)
-            - **Install Note**: When sideloading outside Google Play Store, tap **Scan app** / **More details -> Install anyway** if Google Play Protect prompts to scan the new developer certificate.
+            - **APK Signatures**: Verified APK Signature Schemes v1, v2, and v3 (`apksigner` & `zipalign` passed)
+            - **Permissions**: 100% offline with zero network or broad storage permissions verified via `aapt2`
           generate_release_notes: true
           draft: false
           prerelease: false

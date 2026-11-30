@@ -6,6 +6,7 @@ import com.example.data.local.NoteEntity
 import com.example.data.local.NoteType
 import com.example.data.local.NoteWithItems
 import com.example.data.local.TagEntity
+import com.example.data.preferences.NoteFilterType
 import com.example.data.preferences.SortOrder
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -17,13 +18,18 @@ class NotesRepository(private val noteDao: NoteDao) {
 
     fun observeFilteredNotes(
         sortOrder: SortOrder,
+        filterType: NoteFilterType = NoteFilterType.ALL,
         selectedTagId: Long? = null
     ): Flow<List<NoteWithItems>> {
         return allNotesFlow.map { list ->
-            val filtered = if (selectedTagId == null) {
-                list
-            } else {
-                list.filter { entry -> entry.tags.any { it.id == selectedTagId } }
+            val filtered = list.filter { entry ->
+                val matchesType = when (filterType) {
+                    NoteFilterType.ALL -> true
+                    NoteFilterType.NOTES -> entry.note.type == NoteType.TEXT
+                    NoteFilterType.CHECKLISTS -> entry.note.type == NoteType.CHECKLIST
+                }
+                val matchesTag = selectedTagId == null || entry.tags.any { it.id == selectedTagId }
+                matchesType && matchesTag
             }
 
             filtered.sortedWith(

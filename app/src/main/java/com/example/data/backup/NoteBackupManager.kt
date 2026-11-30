@@ -1,25 +1,34 @@
 package com.example.data.backup
 
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
+import android.os.Environment
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import com.example.data.export.ExportFormat
 import com.example.data.export.NoteExporter
+import com.example.data.local.AVAILABLE_NOTE_TEXT_SIZES
 import com.example.data.local.ChecklistItemEntity
 import com.example.data.local.NoteEntity
+import com.example.data.local.NoteTextAlignment
 import com.example.data.local.NoteType
 import com.example.data.local.NoteWithItems
+import com.example.data.local.ORIGINAL_NOTE_TEXT_SIZE_SP
 import com.example.data.local.TagEntity
 import com.example.data.preferences.SettingsRepository
 import com.example.data.repository.NotesRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.Collections
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -46,6 +55,9 @@ data class ParsedBackupNote(
     val type: NoteType,
     val colorIndex: Int,
     val isPinned: Boolean,
+    val headingTextSizeSp: Int = ORIGINAL_NOTE_TEXT_SIZE_SP,
+    val textSizeSp: Int = ORIGINAL_NOTE_TEXT_SIZE_SP,
+    val textAlignment: NoteTextAlignment = NoteTextAlignment.LEFT,
     val createdAt: Long,
     val updatedAt: Long,
     val items: List<ChecklistItemEntity>,
@@ -59,11 +71,28 @@ class NoteBackupManager(
 ) {
     private val backupMutex = Mutex()
     private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val pendingSaveJobs = Collections.synchronizedSet(mutableSetOf<Job>())
+
+    fun trackPendingSave(job: Job) {
+        if (job.isCompleted) return
+        pendingSaveJobs.add(job)
+        job.invokeOnCompletion {
+            pendingSaveJobs.remove(job)
+        }
+    }
+
+    private suspend fun awaitPendingSaves() {
+        val snapshot = synchronized(pendingSaveJobs) { pendingSaveJobs.toList() }
+        snapshot.forEach { job ->
+            runCatching { job.join() }
+        }
+    }
 
     companion object {
         const val BACKUP_FILE_NAME = "son_note_backup.json"
         const val BACKUP_MIME_TYPE = "application/json"
-        const val DOWNLOADS_DISPLAY_PATH = StorageFileHelper.DOWNLOADS_DISPLAY_PATH
+        const val DOWNLOADS_FOLDER_NAME = "Son Note"
+        const val DOWNLOADS_DISPLAY_PATH = "Download/Son Note"
 
         fun serializeBackupJson(
             notes: List<NoteWithItems>,
@@ -97,6 +126,9 @@ class NoteBackupManager(
                     put("type", entry.note.type.name)
                     put("colorIndex", entry.note.colorIndex)
                     put("isPinned", entry.note.isPinned)
+                    put("headingTextSizeSp", entry.note.headingTextSizeSp)
+                    put("textSizeSp", entry.note.textSizeSp)
+                    put("textAlignment", entry.note.textAlignment.name)
                     put("createdAt", entry.note.createdAt)
                     put("updatedAt", entry.note.updatedAt)
                 }
@@ -177,6 +209,22 @@ class NoteBackupManager(
                     }
                 }
 
+                val rawHeadingSize = obj.optInt("headingTextSizeSp", ORIGINAL_NOTE_TEXT_SIZE_SP)
+                val safeHeadingSize = if (rawHeadingSize in AVAILABLE_NOTE_TEXT_SIZES) {
+                    rawHeadingSize
+                } else {
+                    ORIGINAL_NOTE_TEXT_SIZE_SP
+                }
+                val rawTextSize = obj.optInt("textSizeSp", ORIGINAL_NOTE_TEXT_SIZE_SP)
+                val safeTextSize = if (rawTextSize in AVAILABLE_NOTE_TEXT_SIZES) {
+                    rawTextSize
+                } else {
+                    ORIGINAL_NOTE_TEXT_SIZE_SP
+                }
+                val alignStr = obj.optString("textAlignment", NoteTextAlignment.LEFT.name)
+                val safeAlign = runCatching { NoteTextAlignment.valueOf(alignStr) }
+                    .getOrDefault(NoteTextAlignment.LEFT)
+
                 notes.add(
                     ParsedBackupNote(
                         title = obj.optString("title", ""),
@@ -184,6 +232,9 @@ class NoteBackupManager(
                         type = noteType,
                         colorIndex = obj.optInt("colorIndex", 0),
                         isPinned = obj.optBoolean("isPinned", false),
+                        headingTextSizeSp = safeHeadingSize,
+                        textSizeSp = safeTextSize,
+                        textAlignment = safeAlign,
                         createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
                         updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
                         items = items,
@@ -225,11 +276,9 @@ class NoteBackupManager(
         }
     }
 
-    suspend fun performAutoBackupIfEnabled(): BackupResult? {
+    suspend fun performAutoBackupIfEnabled(): BackupResult {
+        awaitPendingSaves()
         val settings = settingsRepository.settingsFlow.first()
-        if (!settings.autoBackupOnSaveAndExit) {
-            return null
-        }
         val folderUri = settings.backupFolderUri
         return if (folderUri.isNullOrBlank()) {
             backupToDownloadsSonNoteFolder()
@@ -250,11 +299,11 @@ class NoteBackupManager(
                     exportedAt = now
                 )
 
-                val existingFiles = StorageFileHelper.queryDownloadsFiles(context)
+                val existingFiles = queryDownloadsFiles()
                 val desiredFiles = LinkedHashMap<String, Pair<String, ByteArray>>()
                 desiredFiles[BACKUP_FILE_NAME] = BACKUP_MIME_TYPE to json.toByteArray(Charsets.UTF_8)
 
-                StorageFileHelper.buildUniqueFileNames(notes, ExportFormat.TEXT).forEach { (entry, fileName) ->
+                buildUniqueTextFileNames(notes).forEach { (entry, fileName) ->
                     val textBytes = NoteExporter.formatAsPlainText(entry).toByteArray(Charsets.UTF_8)
                     desiredFiles[fileName] = ExportFormat.TEXT.mimeType to textBytes
                 }
@@ -268,12 +317,11 @@ class NoteBackupManager(
 
                 // Write/update backup JSON and individual note .txt files into Download/Son Note
                 desiredFiles.forEach { (fileName, payload) ->
-                    StorageFileHelper.writeDownloadsFile(
-                        context = context,
+                    writeDownloadsFile(
                         fileName = fileName,
                         mimeType = payload.first,
                         bytes = payload.second,
-                        existingFiles = existingFiles
+                        existingUri = existingFiles[fileName]
                     )
                 }
 
@@ -291,7 +339,7 @@ class NoteBackupManager(
 
     suspend fun restoreFromDownloadsSonNoteFolder(): RestoreResult = withContext(Dispatchers.IO) {
         runCatching {
-            val files = StorageFileHelper.queryDownloadsFiles(context)
+            val files = queryDownloadsFiles()
             val backupUri = files[BACKUP_FILE_NAME]
                 ?: return@withContext RestoreResult.Error("No $BACKUP_FILE_NAME found in $DOWNLOADS_DISPLAY_PATH.")
             restoreFromDocumentUri(backupUri)
@@ -313,17 +361,24 @@ class NoteBackupManager(
                     exportedAt = now
                 )
 
-                val docUri = StorageFileHelper.findOrCreateFileInTree(
-                    context = context,
-                    treeUri = treeUri,
-                    fileName = BACKUP_FILE_NAME,
-                    mimeType = BACKUP_MIME_TYPE
-                ) ?: return@withLock BackupResult.Error("Unable to access the selected storage folder.")
+                val existingFiles = queryTreeFiles(treeUri)
+                val desiredFiles = LinkedHashMap<String, Pair<String, ByteArray>>()
+                desiredFiles[BACKUP_FILE_NAME] = BACKUP_MIME_TYPE to json.toByteArray(Charsets.UTF_8)
 
-                context.contentResolver.openOutputStream(docUri, "wt")?.use { stream ->
-                    stream.write(json.toByteArray(Charsets.UTF_8))
-                    stream.flush()
-                } ?: return@withLock BackupResult.Error("Could not open backup file for writing.")
+                buildUniqueTextFileNames(notes).forEach { (entry, fileName) ->
+                    val textBytes = NoteExporter.formatAsPlainText(entry).toByteArray(Charsets.UTF_8)
+                    desiredFiles[fileName] = ExportFormat.TEXT.mimeType to textBytes
+                }
+
+                desiredFiles.forEach { (fileName, payload) ->
+                    writeTreeFile(
+                        treeUri = treeUri,
+                        fileName = fileName,
+                        mimeType = payload.first,
+                        bytes = payload.second,
+                        existingUri = existingFiles[fileName]
+                    )
+                }
 
                 settingsRepository.setLastBackupAt(now)
                 BackupResult.Success(
@@ -340,7 +395,7 @@ class NoteBackupManager(
     suspend fun restoreFromChosenFolder(treeUriString: String): RestoreResult = withContext(Dispatchers.IO) {
         runCatching {
             val treeUri = Uri.parse(treeUriString)
-            val existingDoc = StorageFileHelper.findFileInTree(context, treeUri, BACKUP_FILE_NAME)
+            val existingDoc = findFileInTree(treeUri, BACKUP_FILE_NAME)
                 ?: return@withContext RestoreResult.Error("No $BACKUP_FILE_NAME found in this folder.")
             restoreFromDocumentUri(existingDoc)
         }.getOrElse { error ->
@@ -402,6 +457,9 @@ class NoteBackupManager(
                         type = parsed.type,
                         colorIndex = parsed.colorIndex,
                         isPinned = parsed.isPinned,
+                        headingTextSizeSp = parsed.headingTextSizeSp,
+                        textSizeSp = parsed.textSizeSp,
+                        textAlignment = parsed.textAlignment,
                         createdAt = parsed.createdAt,
                         updatedAt = parsed.updatedAt
                     ),
@@ -415,6 +473,194 @@ class NoteBackupManager(
         return RestoreResult.Success(
             restoredNotes = restoredCount,
             restoredTags = addedTags
+        )
+    }
+
+    private fun buildUniqueTextFileNames(notes: List<NoteWithItems>): List<Pair<NoteWithItems, String>> {
+        val used = mutableSetOf<String>()
+        return notes.map { entry ->
+            val suggested = NoteExporter.buildSuggestedFileName(entry, ExportFormat.TEXT)
+            val baseName = suggested.removeSuffix(".txt")
+            var candidate = suggested
+            if (!used.add(candidate.lowercase())) {
+                candidate = "$baseName (${entry.note.id}).txt"
+                var suffix = 2
+                while (!used.add(candidate.lowercase())) {
+                    candidate = "$baseName (${entry.note.id}-$suffix).txt"
+                    suffix++
+                }
+            }
+            entry to candidate
+        }
+    }
+
+    private fun queryDownloadsFiles(): Map<String, Uri> {
+        val resolver = context.contentResolver
+        val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/$DOWNLOADS_FOLDER_NAME"
+        val projection = arrayOf(
+            MediaStore.Downloads._ID,
+            MediaStore.Downloads.DISPLAY_NAME
+        )
+        val selection =
+            "${MediaStore.Downloads.RELATIVE_PATH} = ? OR ${MediaStore.Downloads.RELATIVE_PATH} = ?"
+        val selectionArgs = arrayOf("$relativePath/", relativePath)
+        val result = LinkedHashMap<String, Uri>()
+        runCatching {
+            resolver.query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                projection,
+                selection,
+                selectionArgs,
+                null
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(MediaStore.Downloads._ID)
+                val nameIdx = cursor.getColumnIndex(MediaStore.Downloads.DISPLAY_NAME)
+                while (cursor.moveToNext()) {
+                    if (idIdx >= 0 && nameIdx >= 0) {
+                        val id = cursor.getLong(idIdx)
+                        val name = cursor.getString(nameIdx) ?: continue
+                        val uri = ContentUris.withAppendedId(
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                            id
+                        )
+                        result[name] = uri
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    private fun writeDownloadsFile(
+        fileName: String,
+        mimeType: String,
+        bytes: ByteArray,
+        existingUri: Uri?
+    ) {
+        val resolver = context.contentResolver
+        if (existingUri != null) {
+            val updated = runCatching {
+                resolver.openOutputStream(existingUri, "wt")?.use { stream ->
+                    stream.write(bytes)
+                    stream.flush()
+                } ?: error("Null output stream")
+            }.isSuccess
+            if (updated) return
+            runCatching { resolver.delete(existingUri, null, null) }
+        }
+
+        val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/$DOWNLOADS_FOLDER_NAME"
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+            put(MediaStore.Downloads.MIME_TYPE, mimeType)
+            put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: error("Could not create $fileName in $DOWNLOADS_DISPLAY_PATH.")
+        try {
+            resolver.openOutputStream(uri, "w")?.use { stream ->
+                stream.write(bytes)
+                stream.flush()
+            } ?: error("Could not open $fileName for writing.")
+            val publishValues = ContentValues().apply {
+                put(MediaStore.Downloads.IS_PENDING, 0)
+            }
+            resolver.update(uri, publishValues, null, null)
+        } catch (t: Throwable) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw t
+        }
+    }
+
+    private fun queryTreeFiles(treeUri: Uri): Map<String, Uri> {
+        val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME
+        )
+        val result = LinkedHashMap<String, Uri>()
+        runCatching {
+            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                while (cursor.moveToNext()) {
+                    if (idIdx >= 0 && nameIdx >= 0) {
+                        val docId = cursor.getString(idIdx) ?: continue
+                        val name = cursor.getString(nameIdx) ?: continue
+                        result[name] = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    private fun writeTreeFile(
+        treeUri: Uri,
+        fileName: String,
+        mimeType: String,
+        bytes: ByteArray,
+        existingUri: Uri?
+    ) {
+        if (existingUri != null) {
+            val updated = runCatching {
+                context.contentResolver.openOutputStream(existingUri, "wt")?.use { stream ->
+                    stream.write(bytes)
+                    stream.flush()
+                } ?: error("Null output stream")
+            }.isSuccess
+            if (updated) return
+        }
+
+        val docUri = findOrCreateFileInTree(
+            treeUri = treeUri,
+            fileName = fileName,
+            mimeType = mimeType
+        ) ?: error("Unable to access the selected storage folder.")
+
+        context.contentResolver.openOutputStream(docUri, "wt")?.use { stream ->
+            stream.write(bytes)
+            stream.flush()
+        } ?: error("Could not open $fileName for writing.")
+    }
+
+    private fun findFileInTree(treeUri: Uri, fileName: String): Uri? {
+        val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME
+        )
+
+        context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+            val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            while (cursor.moveToNext()) {
+                val name = if (nameIdx >= 0) cursor.getString(nameIdx) else null
+                if (name == fileName && idIdx >= 0) {
+                    val docId = cursor.getString(idIdx)
+                    return DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                }
+            }
+        }
+        return null
+    }
+
+    private fun findOrCreateFileInTree(
+        treeUri: Uri,
+        fileName: String,
+        mimeType: String
+    ): Uri? {
+        findFileInTree(treeUri, fileName)?.let { return it }
+        val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+        return DocumentsContract.createDocument(
+            context.contentResolver,
+            parentDocUri,
+            mimeType,
+            fileName
         )
     }
 }

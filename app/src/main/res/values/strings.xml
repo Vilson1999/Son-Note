@@ -16,9 +16,6 @@
     <string name="editor_add_item">Add tick item…</string>
     <string name="back_cd">Navigate back</string>
     <string name="save_note_cd">Save note</string>
-    <string name="delete_note_cd">Delete note</string>
-    <string name="pin_note_cd">Pin note</string>
-    <string name="unpin_note_cd">Unpin note</string>
     <string name="settings_title">Settings</string>
     <string name="delete_confirm_title">Delete this note?</string>
     <string name="delete_confirm_message">This note will be permanently removed from your device.</string>
@@ -30,5 +27,4 @@
     <string name="delete_selected_cd">Delete selected notes</string>
     <string name="batch_delete_confirm_title">Delete %1$d notes?</string>
     <string name="batch_delete_confirm_message">These %1$d notes will be permanently removed from your device.</string>
-    <string name="offline_badge">100% Offline • No Internet • No Background</string>
 </resources>

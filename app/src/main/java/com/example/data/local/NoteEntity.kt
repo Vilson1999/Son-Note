@@ -12,6 +12,9 @@ data class NoteEntity(
     val type: NoteType = NoteType.TEXT,
     val colorIndex: Int = 0,
     val isPinned: Boolean = false,
+    val headingTextSizeSp: Int = ORIGINAL_NOTE_TEXT_SIZE_SP,
+    val textSizeSp: Int = ORIGINAL_NOTE_TEXT_SIZE_SP,
+    val textAlignment: NoteTextAlignment = NoteTextAlignment.LEFT,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )

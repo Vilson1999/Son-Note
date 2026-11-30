@@ -6,8 +6,10 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.backup.NoteBackupManager
 import com.example.data.local.ChecklistItemEntity
 import com.example.data.local.NoteEntity
+import com.example.data.local.NoteTextAlignment
 import com.example.data.local.NoteType
 import com.example.data.local.NoteWithItems
+import com.example.data.local.ORIGINAL_NOTE_TEXT_SIZE_SP
 import com.example.data.local.TagEntity
 import com.example.data.preferences.AppSettings
 import com.example.data.preferences.SettingsRepository
@@ -15,6 +17,7 @@ import com.example.data.repository.NotesRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,6 +27,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 data class EditableChecklistItem(
     val localKey: Long,
@@ -41,6 +47,9 @@ data class NoteEditorUiState(
     val selectedTagIds: Set<Long> = emptySet(),
     val colorIndex: Int = 0,
     val isPinned: Boolean = false,
+    val headingTextSizeSp: Int = ORIGINAL_NOTE_TEXT_SIZE_SP,
+    val textSizeSp: Int = ORIGINAL_NOTE_TEXT_SIZE_SP,
+    val textAlignment: NoteTextAlignment = NoteTextAlignment.LEFT,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val isDeleted: Boolean = false,
@@ -86,7 +95,11 @@ class NoteEditorViewModel(
 
     private var nextLocalKey = 1L
     private var autoSaveJob: Job? = null
-    private var isDirty = false
+    @Volatile
+    private var editVersion = 0L
+    @Volatile
+    private var persistedVersion = 0L
+    private val persistMutex = Mutex()
     private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
@@ -134,6 +147,9 @@ class NoteEditorViewModel(
                         selectedTagIds = existing.tags.map { tag -> tag.id }.toSet(),
                         colorIndex = existing.note.colorIndex,
                         isPinned = existing.note.isPinned,
+                        headingTextSizeSp = existing.note.headingTextSizeSp,
+                        textSizeSp = existing.note.textSizeSp,
+                        textAlignment = existing.note.textAlignment,
                         createdAt = existing.note.createdAt,
                         updatedAt = existing.note.updatedAt
                     )
@@ -169,6 +185,9 @@ class NoteEditorViewModel(
                 type = state.noteType,
                 colorIndex = state.colorIndex,
                 isPinned = state.isPinned,
+                headingTextSizeSp = state.headingTextSizeSp,
+                textSizeSp = state.textSizeSp,
+                textAlignment = state.textAlignment,
                 createdAt = state.createdAt,
                 updatedAt = state.updatedAt
             ),
@@ -312,6 +331,17 @@ class NoteEditorViewModel(
         scheduleAutoSave()
     }
 
+    fun clearCompletedChecklistItems() {
+        _uiState.update { state ->
+            val remaining = state.checklistItems.filterNot { it.isChecked }
+            state.copy(
+                checklistItems = if (remaining.isEmpty()) listOf(createEmptyItem()) else remaining,
+                updatedAt = System.currentTimeMillis()
+            )
+        }
+        scheduleAutoSave()
+    }
+
     fun toggleNoteType() {
         _uiState.update { state ->
             if (state.noteType == NoteType.TEXT) {
@@ -363,89 +393,131 @@ class NoteEditorViewModel(
         scheduleAutoSave()
     }
 
+    fun setHeadingTextSizeSp(sizeSp: Int) {
+        _uiState.update {
+            it.copy(
+                headingTextSizeSp = sizeSp,
+                updatedAt = System.currentTimeMillis()
+            )
+        }
+        scheduleAutoSave()
+    }
+
+    fun setTextSizeSp(sizeSp: Int) {
+        _uiState.update {
+            it.copy(
+                textSizeSp = sizeSp,
+                updatedAt = System.currentTimeMillis()
+            )
+        }
+        scheduleAutoSave()
+    }
+
+    fun setTextAlignment(alignment: NoteTextAlignment) {
+        _uiState.update {
+            it.copy(
+                textAlignment = alignment,
+                updatedAt = System.currentTimeMillis()
+            )
+        }
+        scheduleAutoSave()
+    }
+
     private fun scheduleAutoSave() {
-        isDirty = true
+        editVersion++
         autoSaveJob?.cancel()
         autoSaveJob = viewModelScope.launch {
             delay(320L)
-            persistNow()
-        }
-    }
-
-    fun saveImmediately(force: Boolean = false) {
-        autoSaveJob?.cancel()
-        if (force || isDirty) {
-            persistScope.launch {
+            withContext(NonCancellable) {
                 persistNow()
             }
         }
     }
 
+    fun saveImmediately(force: Boolean = false) {
+        autoSaveJob?.cancel()
+        if (force || editVersion != persistedVersion) {
+            val job = persistScope.launch {
+                persistNow(force = force)
+            }
+            backupManager?.trackPendingSave(job)
+        }
+    }
+
     suspend fun saveAndAwait() {
         autoSaveJob?.cancel()
-        if (isDirty) {
+        withContext(NonCancellable) {
             persistNow()
         }
     }
 
-    private suspend fun persistNow() {
-        val state = _uiState.value
-        if (state.isLoading || state.isDeleted) return
+    private suspend fun persistNow(force: Boolean = false) {
+        persistMutex.withLock {
+            val targetVersion = editVersion
+            if (!force && targetVersion == persistedVersion) return
 
-        if (state.noteId == 0L && !state.hasContent) {
-            isDirty = false
-            return
-        }
+            val state = _uiState.value
+            if (state.isLoading || state.isDeleted) return
 
-        val now = System.currentTimeMillis()
-        val entity = NoteEntity(
-            id = state.noteId,
-            title = state.title.trimEnd(),
-            body = if (state.noteType == NoteType.TEXT) state.body else "",
-            type = state.noteType,
-            colorIndex = state.colorIndex,
-            isPinned = state.isPinned,
-            createdAt = state.createdAt,
-            updatedAt = now
-        )
-        val itemEntities = if (state.noteType == NoteType.CHECKLIST) {
-            state.checklistItems
-                .filter { it.text.isNotBlank() }
-                .mapIndexed { index, item ->
-                    ChecklistItemEntity(
-                        noteId = state.noteId,
-                        text = item.text.trim(),
-                        isChecked = item.isChecked,
-                        sortOrder = index
-                    )
-                }
-        } else {
-            emptyList()
-        }
+            if (state.noteId == 0L && !state.hasContent) {
+                persistedVersion = targetVersion
+                return
+            }
 
-        val savedId = notesRepository.saveNote(
-            note = entity,
-            items = itemEntities,
-            tagIds = state.selectedTagIds.toList()
-        )
-        isDirty = false
-        _uiState.update {
-            it.copy(
-                noteId = savedId,
+            val now = System.currentTimeMillis()
+            val entity = NoteEntity(
+                id = state.noteId,
+                title = state.title.trimEnd(),
+                body = if (state.noteType == NoteType.TEXT) state.body else "",
+                type = state.noteType,
+                colorIndex = state.colorIndex,
+                isPinned = state.isPinned,
+                headingTextSizeSp = state.headingTextSizeSp,
+                textSizeSp = state.textSizeSp,
+                textAlignment = state.textAlignment,
+                createdAt = state.createdAt,
                 updatedAt = now
             )
+            val itemEntities = if (state.noteType == NoteType.CHECKLIST) {
+                state.checklistItems
+                    .filter { it.text.isNotBlank() }
+                    .mapIndexed { index, item ->
+                        ChecklistItemEntity(
+                            noteId = state.noteId,
+                            text = item.text.trim(),
+                            isChecked = item.isChecked,
+                            sortOrder = index
+                        )
+                    }
+            } else {
+                emptyList()
+            }
+
+            val savedId = notesRepository.saveNote(
+                note = entity,
+                items = itemEntities,
+                tagIds = state.selectedTagIds.toList()
+            )
+            persistedVersion = targetVersion
+            _uiState.update {
+                it.copy(
+                    noteId = savedId,
+                    updatedAt = now
+                )
+            }
+            backupManager?.triggerAutoBackupAsync()
         }
-        backupManager?.triggerAutoBackupAsync()
     }
 
     fun deleteCurrentNote(onDeleted: () -> Unit) {
         autoSaveJob?.cancel()
-        isDirty = false
+        persistedVersion = editVersion
         val idToDelete = _uiState.value.noteId
         _uiState.update { it.copy(isDeleted = true) }
         viewModelScope.launch {
             if (idToDelete > 0L) {
                 notesRepository.deleteNote(idToDelete)
+                backupManager?.triggerAutoBackupAsync()
             }
             onDeleted()
         }
@@ -453,7 +525,7 @@ class NoteEditorViewModel(
 
     override fun onCleared() {
         super.onCleared()
-        if (isDirty && settingsState.value.autoSaveOnExit) {
+        if (editVersion != persistedVersion) {
             saveImmediately(force = true)
         }
     }

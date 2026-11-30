@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -57,6 +58,10 @@ class MainActivity : ComponentActivity() {
                 initialValue = AppSettings()
             )
             val lifecycleOwner = LocalLifecycleOwner.current
+
+            LaunchedEffect(Unit) {
+                app.backupManager.triggerAutoBackupAsync()
+            }
 
             // Auto-backup notes when leaving or exiting the app
             DisposableEffect(lifecycleOwner) {

@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,17 +33,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.outlined.Backup
-import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.FolderCopy
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,7 +48,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -67,18 +59,19 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.backup.NoteBackupManager
-import com.example.data.preferences.HeadingSize
+import com.example.data.preferences.AVAILABLE_GRID_COLUMNS
+import com.example.data.preferences.AVAILABLE_GRID_ROWS
+import com.example.data.preferences.DEFAULT_GRID_COLUMNS
+import com.example.data.preferences.DEFAULT_GRID_ROWS
 import com.example.data.preferences.SettingFolder
-import com.example.data.preferences.SortOrder
-import com.example.data.preferences.ThemeMode
-import com.example.data.preferences.ViewMode
-import com.example.util.DateUtils
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
@@ -93,14 +86,6 @@ fun SettingsScreen(
     ) { uri ->
         if (uri != null) {
             viewModel.onBackupFolderSelected(context, uri)
-        }
-    }
-
-    val restoreFileLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            viewModel.restoreFromDocumentUri(uri)
         }
     }
 
@@ -148,189 +133,15 @@ fun SettingsScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Folder 1: Backup & Storage
-                item(key = SettingFolder.BACKUP_STORAGE.key) {
-                    val activeFolder = settings.backupFolderName
-                        .ifBlank { NoteBackupManager.DOWNLOADS_DISPLAY_PATH }
-                    val locationSubtitle =
-                        "Location: $activeFolder • Auto-save: ${if (settings.autoBackupOnSaveAndExit) "On" else "Off"}"
-
-                    SettingFolderCard(
-                        title = "Backup & Storage",
-                        subtitle = locationSubtitle,
-                        expanded = SettingFolder.BACKUP_STORAGE.key in settings.expandedFolders,
-                        onToggle = { viewModel.toggleFolder(SettingFolder.BACKUP_STORAGE.key) },
-                        testTag = "folder_backup_storage"
-                    ) {
-                        // Backup Storage Location Picker Row
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { folderPickerLauncher.launch(null) }
-                                .testTag("choose_backup_location")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.FolderCopy,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.secondary
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Auto-Save Storage Location",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = if (settings.backupFolderName.isNotBlank()) {
-                                            "Custom: ${settings.backupFolderName} (${NoteBackupManager.BACKUP_FILE_NAME})"
-                                        } else {
-                                            "Default: ${NoteBackupManager.DOWNLOADS_DISPLAY_PATH} (Notes + Backup)"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                if (settings.backupFolderUri != null) {
-                                    IconButton(
-                                        onClick = viewModel::clearBackupFolder,
-                                        modifier = Modifier.size(36.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Close,
-                                            contentDescription = "Clear backup location",
-                                            modifier = Modifier.size(18.dp),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        SettingToggleRow(
-                            title = "Auto-Backup on Save & Exit",
-                            subtitle = "Automatically back up notes when leaving a note or exiting the app",
-                            checked = settings.autoBackupOnSaveAndExit,
-                            onCheckedChange = viewModel::setAutoBackupOnSaveAndExit
-                        )
-
-                        if (settings.lastBackupAt > 0L) {
-                            Text(
-                                text = "Last backup: ${DateUtils.formatNoteDate(settings.lastBackupAt)}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.tertiary
-                            )
-                        }
-
-                        AnimatedVisibility(visible = uiState.backupMessage != null) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = uiState.backupMessage.orEmpty(),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    TextButton(onClick = viewModel::clearBackupMessage) {
-                                        Text("OK")
-                                    }
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Button(
-                                onClick = viewModel::backupNow,
-                                enabled = !uiState.isBackupBusy,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.secondary,
-                                    contentColor = MaterialTheme.colorScheme.onSecondary
-                                ),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("backup_now_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Backup,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Backup Now")
-                            }
-
-                            OutlinedButton(
-                                onClick = viewModel::restoreFromChosenFolder,
-                                enabled = !uiState.isBackupBusy,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("restore_backup_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Restore,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Restore")
-                            }
-                        }
-
-                        TextButton(
-                            onClick = {
-                                restoreFileLauncher.launch(arrayOf("application/json", "*/*"))
-                            },
-                            modifier = Modifier.align(Alignment.End)
-                        ) {
-                            Text("Or pick a different backup file…")
-                        }
-                    }
-                }
-
-                // Folder 2: Appearance
+                // Folder 1: Appearance
                 item(key = SettingFolder.APPEARANCE.key) {
                     SettingFolderCard(
                         title = "Appearance",
-                        subtitle = "Theme: ${settings.themeMode.label} • Paper Tints: ${if (settings.showPaperTints) "On" else "Off"}",
+                        subtitle = "Paper Tints: ${if (settings.showPaperTints) "On" else "Off"}",
                         expanded = SettingFolder.APPEARANCE.key in settings.expandedFolders,
                         onToggle = { viewModel.toggleFolder(SettingFolder.APPEARANCE.key) },
                         testTag = "folder_appearance"
                     ) {
-                        SettingChipGroup(
-                            label = "Theme Mode",
-                            options = ThemeMode.entries,
-                            selectedOption = settings.themeMode,
-                            optionLabel = { it.label },
-                            onSelect = viewModel::setThemeMode
-                        )
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
                         SettingToggleRow(
                             title = "Paper Card Tints",
                             subtitle = "Subtle warm paper accents on note cards and editor",
@@ -350,135 +161,152 @@ fun SettingsScreen(
                     }
                 }
 
-                // Folder 3: Layout & Sorting
-                item(key = SettingFolder.LAYOUT_SORTING.key) {
+                // Folder 2: Grid View Layout
+                item(key = SettingFolder.GRID_VIEW.key) {
                     SettingFolderCard(
-                        title = "Layout & Sorting",
-                        subtitle = "${settings.viewMode.label} view • ${settings.sortOrder.label}",
-                        expanded = SettingFolder.LAYOUT_SORTING.key in settings.expandedFolders,
-                        onToggle = { viewModel.toggleFolder(SettingFolder.LAYOUT_SORTING.key) },
-                        testTag = "folder_layout_sorting"
+                        title = "Grid View",
+                        subtitle = "${settings.gridRows} rows × ${settings.gridColumns} columns",
+                        expanded = SettingFolder.GRID_VIEW.key in settings.expandedFolders,
+                        onToggle = { viewModel.toggleFolder(SettingFolder.GRID_VIEW.key) },
+                        testTag = "folder_grid_view"
                     ) {
-                        SettingChipGroup(
-                            label = "Notes View Mode",
-                            options = ViewMode.entries,
-                            selectedOption = settings.viewMode,
-                            optionLabel = { it.label },
-                            onSelect = viewModel::setViewMode
+                        NumberCountSelectorRow(
+                            title = "Rows",
+                            subtitle = "Notes rows shown in grid view (default $DEFAULT_GRID_ROWS)",
+                            options = AVAILABLE_GRID_ROWS,
+                            selected = settings.gridRows,
+                            onSelect = viewModel::setGridRows,
+                            tagPrefix = "grid_rows"
                         )
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                        SettingChipGroup(
-                            label = "Sort Notes By",
-                            options = SortOrder.entries,
-                            selectedOption = settings.sortOrder,
-                            optionLabel = { it.label },
-                            onSelect = viewModel::setSortOrder
-                        )
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        SettingToggleRow(
-                            title = "Tick List Previews",
-                            subtitle = "Show interactive checkboxes on home screen cards",
-                            checked = settings.showChecklistPreview,
-                            onCheckedChange = viewModel::setShowChecklistPreview
-                        )
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        SettingToggleRow(
-                            title = "Show Note Labels",
-                            subtitle = "Display colored tag pills on note cards",
-                            checked = settings.showTagsOnCards,
-                            onCheckedChange = viewModel::setShowTagsOnCards
+                        NumberCountSelectorRow(
+                            title = "Columns",
+                            subtitle = "Notes columns across grid view (default $DEFAULT_GRID_COLUMNS)",
+                            options = AVAILABLE_GRID_COLUMNS,
+                            selected = settings.gridColumns,
+                            onSelect = viewModel::setGridColumns,
+                            tagPrefix = "grid_columns"
                         )
                     }
                 }
 
-                // Folder 4: Editor & Saving
-                item(key = SettingFolder.EDITOR_SAVING.key) {
+                // Folder 3: Select Storage (where text files are saved)
+                item(key = SettingFolder.BACKUP_STORAGE.key) {
+                    val isCustomFolder = !settings.backupFolderUri.isNullOrBlank()
+                    val activeLocation = settings.backupFolderName
+                        .ifBlank { NoteBackupManager.DOWNLOADS_DISPLAY_PATH }
+
                     SettingFolderCard(
-                        title = "Editor & Saving",
-                        subtitle = "Heading: ${settings.headingSize.label} • Auto-save: ${if (settings.autoSaveOnExit) "On" else "Off"}",
-                        expanded = SettingFolder.EDITOR_SAVING.key in settings.expandedFolders,
-                        onToggle = { viewModel.toggleFolder(SettingFolder.EDITOR_SAVING.key) },
-                        testTag = "folder_editor_saving"
+                        title = "Select Storage",
+                        subtitle = "Text files: $activeLocation",
+                        expanded = SettingFolder.BACKUP_STORAGE.key in settings.expandedFolders,
+                        onToggle = { viewModel.toggleFolder(SettingFolder.BACKUP_STORAGE.key) },
+                        testTag = "folder_storage"
                     ) {
-                        SettingChipGroup(
-                            label = "Heading Size",
-                            options = HeadingSize.entries,
-                            selectedOption = settings.headingSize,
-                            optionLabel = { it.label },
-                            onSelect = viewModel::setHeadingSize
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "Text Files Folder",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = activeLocation,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("storage_active_location")
+                                )
+                                Text(
+                                    text = if (isCustomFolder) {
+                                        "Note .txt files are saved to your chosen folder."
+                                    } else {
+                                        "Default: Son Note folder inside Download."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
 
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Button(
+                            enabled = !uiState.isBackupBusy,
+                            onClick = { folderPickerLauncher.launch(null) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.secondary,
+                                contentColor = MaterialTheme.colorScheme.onSecondary
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("select_storage_folder_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CreateNewFolder,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Choose Folder", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
 
-                        SettingToggleRow(
-                            title = "Auto-Save Before Leaving & Exit",
-                            subtitle = "Save note edits, menus, and changes automatically when leaving",
-                            checked = settings.autoSaveOnExit,
-                            onCheckedChange = viewModel::setAutoSaveOnExit
-                        )
+                        if (isCustomFolder) {
+                            OutlinedButton(
+                                enabled = !uiState.isBackupBusy,
+                                onClick = viewModel::clearBackupFolder,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("reset_storage_folder_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Restore,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Use ${NoteBackupManager.DOWNLOADS_DISPLAY_PATH}")
+                            }
+                        }
 
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        SettingToggleRow(
-                            title = "Strike Through Completed Ticks",
-                            subtitle = "Cross out finished checklist items",
-                            checked = settings.strikeThroughCompleted,
-                            onCheckedChange = viewModel::setStrikeThroughCompleted
-                        )
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        SettingToggleRow(
-                            title = "Confirm Before Deleting",
-                            subtitle = "Ask for confirmation before removing a note",
-                            checked = settings.confirmBeforeDelete,
-                            onCheckedChange = viewModel::setConfirmBeforeDelete
-                        )
+                        uiState.backupMessage?.let { message ->
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("storage_status_message")
+                            )
+                        }
                     }
                 }
 
-                // Folder 5: Privacy & About
+                // Folder 4: About
                 item(key = SettingFolder.ABOUT_PRIVACY.key) {
                     SettingFolderCard(
-                        title = "Privacy & About",
+                        title = "About",
                         subtitle = "${stringResource(R.string.app_name)} • By ${stringResource(R.string.developer_name)}",
                         expanded = SettingFolder.ABOUT_PRIVACY.key in settings.expandedFolders,
                         onToggle = { viewModel.toggleFolder(SettingFolder.ABOUT_PRIVACY.key) },
                         testTag = "folder_about_privacy"
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Lock,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = stringResource(R.string.offline_badge),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
                         AboutRow(label = "App Name", value = stringResource(R.string.app_name))
                         AboutRow(label = "App Label", value = stringResource(R.string.launcher_label))
                         AboutRow(label = "Developer", value = stringResource(R.string.developer_name))
@@ -487,6 +315,77 @@ fun SettingsScreen(
                             value = "${uiState.textNotesCount} notes, ${uiState.checklistNotesCount} lists, ${uiState.tagsCount} labels"
                         )
                         AboutRow(label = "Version", value = "1.0 (SDK 29–36)")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NumberCountSelectorRow(
+    title: String,
+    subtitle: String,
+    options: List<Int>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    tagPrefix: String
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Column {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            options.forEach { count ->
+                val isSelected = selected == count
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.secondary
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    },
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.secondary
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        }
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onSelect(count) }
+                        .testTag("${tagPrefix}_option_$count")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "$count",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.onSecondary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
                     }
                 }
             }
@@ -608,46 +507,6 @@ private fun SettingFolderCard(
                         .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     content = content
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun <T> SettingChipGroup(
-    label: String,
-    options: List<T>,
-    selectedOption: T,
-    optionLabel: (T) -> String,
-    onSelect: (T) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            options.forEach { option ->
-                val selected = option == selectedOption
-                FilterChip(
-                    selected = selected,
-                    onClick = { onSelect(option) },
-                    label = {
-                        Text(
-                            text = optionLabel(option),
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
                 )
             }
         }

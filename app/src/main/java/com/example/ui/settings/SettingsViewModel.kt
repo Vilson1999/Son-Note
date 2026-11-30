@@ -8,7 +8,6 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.backup.BackupResult
 import com.example.data.backup.NoteBackupManager
-import com.example.data.backup.RestoreResult
 import com.example.data.local.NoteType
 import com.example.data.preferences.AppSettings
 import com.example.data.preferences.HeadingSize
@@ -99,8 +98,12 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setHeadingSize(size) }
     }
 
-    fun setAutoSaveOnExit(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.setAutoSaveOnExit(enabled) }
+    fun setGridRows(rows: Int) {
+        viewModelScope.launch { settingsRepository.setGridRows(rows) }
+    }
+
+    fun setGridColumns(columns: Int) {
+        viewModelScope.launch { settingsRepository.setGridColumns(columns) }
     }
 
     fun setConfirmBeforeDelete(enabled: Boolean) {
@@ -109,10 +112,6 @@ class SettingsViewModel(
 
     fun setStrikeThroughCompleted(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setStrikeThroughCompleted(enabled) }
-    }
-
-    fun setAutoBackupOnSaveAndExit(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.setAutoBackupOnSaveAndExit(enabled) }
     }
 
     fun onBackupFolderSelected(context: Context, uri: Uri) {
@@ -130,11 +129,11 @@ class SettingsViewModel(
             when (val result = backupManager.backupToTreeUri(uriStr)) {
                 is BackupResult.Success -> {
                     backupMessage.value =
-                        "Location set to \"$displayName\" • Backed up ${result.noteCount} notes"
+                        "Storage set to \"$displayName\" • Saved ${result.noteCount} text files"
                 }
                 is BackupResult.Error -> {
                     backupMessage.value =
-                        "Location set to \"$displayName\" (${result.message})"
+                        "Storage set to \"$displayName\" (${result.message})"
                 }
             }
             isBackupBusy.value = false
@@ -143,70 +142,20 @@ class SettingsViewModel(
 
     fun clearBackupFolder() {
         viewModelScope.launch {
-            settingsRepository.setBackupLocation(null, "")
-            backupMessage.value = "Using default folder: ${NoteBackupManager.DOWNLOADS_DISPLAY_PATH}"
-        }
-    }
-
-    fun backupNow() {
-        val currentUri = uiState.value.settings.backupFolderUri
-        viewModelScope.launch {
             isBackupBusy.value = true
-            val result = if (currentUri.isNullOrBlank()) {
-                backupManager.backupToDownloadsSonNoteFolder()
-            } else {
-                backupManager.backupToTreeUri(currentUri)
-            }
-            when (result) {
+            settingsRepository.setBackupLocation(null, "")
+            when (val result = backupManager.backupToDownloadsSonNoteFolder()) {
                 is BackupResult.Success -> {
-                    val targetName = uiState.value.settings.backupFolderName
-                        .ifBlank { NoteBackupManager.DOWNLOADS_DISPLAY_PATH }
                     backupMessage.value =
-                        "Saved ${result.noteCount} notes & ${result.tagCount} labels to $targetName"
+                        "Storage set to ${NoteBackupManager.DOWNLOADS_DISPLAY_PATH} • Saved ${result.noteCount} text files"
                 }
                 is BackupResult.Error -> {
-                    backupMessage.value = result.message
+                    backupMessage.value =
+                        "Storage set to ${NoteBackupManager.DOWNLOADS_DISPLAY_PATH}"
                 }
             }
             isBackupBusy.value = false
         }
-    }
-
-    fun restoreFromChosenFolder() {
-        val currentUri = uiState.value.settings.backupFolderUri
-        viewModelScope.launch {
-            isBackupBusy.value = true
-            val result = if (currentUri.isNullOrBlank()) {
-                backupManager.restoreFromDownloadsSonNoteFolder()
-            } else {
-                backupManager.restoreFromChosenFolder(currentUri)
-            }
-            handleRestoreResult(result)
-            isBackupBusy.value = false
-        }
-    }
-
-    fun restoreFromDocumentUri(uri: Uri) {
-        viewModelScope.launch {
-            isBackupBusy.value = true
-            handleRestoreResult(backupManager.restoreFromDocumentUri(uri))
-            isBackupBusy.value = false
-        }
-    }
-
-    private fun handleRestoreResult(result: RestoreResult) {
-        backupMessage.value = when (result) {
-            is RestoreResult.Success -> if (result.restoredNotes == 0 && result.restoredTags == 0) {
-                "All backup notes are already up to date"
-            } else {
-                "Restored ${result.restoredNotes} notes & ${result.restoredTags} labels"
-            }
-            is RestoreResult.Error -> result.message
-        }
-    }
-
-    fun clearBackupMessage() {
-        backupMessage.value = null
     }
 
     class Factory(

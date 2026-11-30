@@ -1,7 +1,11 @@
 package com.example.data.export
 
+import android.app.Activity
 import android.content.ClipData
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -11,12 +15,23 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.Environment
+import android.os.ParcelFileDescriptor
+import android.print.PageRange
+import android.print.PrintAttributes
+import android.print.PrintDocumentAdapter
+import android.print.PrintDocumentInfo
+import android.print.PrintManager
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.FileProvider
-import com.example.data.backup.StorageFileHelper
+import com.example.data.backup.NoteBackupManager
 import com.example.data.local.NoteType
 import com.example.data.local.NoteWithItems
 import com.example.ui.theme.NotePaperTint
@@ -26,6 +41,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.util.Locale
 
 enum class ExportFormat(
     val label: String,
@@ -366,7 +383,7 @@ class NoteExporter(private val context: Context) {
             val xrefStart = out.size()
             writeAscii("xref\n0 ${offsets.size + 1}\n0000000000 65535 f \n")
             offsets.forEach { offset ->
-                writeAscii(String.format("%010d 00000 n \n", offset))
+                writeAscii(String.format(Locale.US, "%010d 00000 n \n", offset))
             }
             writeAscii("trailer\n<< /Size ${offsets.size + 1} /Root 1 0 R >>\nstartxref\n$xrefStart\n%%EOF\n")
             return out.toByteArray()
@@ -597,7 +614,11 @@ class NoteExporter(private val context: Context) {
         isDark: Boolean
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val bytes = renderFormatBytes(noteWithItems, format, isDark)
+            val bytes: ByteArray = when (format) {
+                ExportFormat.TEXT -> formatAsPlainText(noteWithItems).toByteArray(Charsets.UTF_8)
+                ExportFormat.PDF -> renderPdfBytes(noteWithItems)
+                ExportFormat.IMAGE -> renderImageBytes(noteWithItems, isDark = isDark)
+            }
             context.contentResolver.openOutputStream(uri, "wt")?.use { stream ->
                 stream.write(bytes)
                 stream.flush()
@@ -614,11 +635,15 @@ class NoteExporter(private val context: Context) {
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val fileName = buildSuggestedFileName(noteWithItems, format)
-            val bytes = renderFormatBytes(noteWithItems, format, isDark)
+            val bytes = when (format) {
+                ExportFormat.TEXT -> formatAsPlainText(noteWithItems).toByteArray(Charsets.UTF_8)
+                ExportFormat.PDF -> renderPdfBytes(noteWithItems)
+                ExportFormat.IMAGE -> renderImageBytes(noteWithItems, isDark = isDark)
+            }
+
             if (!backupFolderUri.isNullOrBlank()) {
                 val treeUri = Uri.parse(backupFolderUri)
-                val docUri = StorageFileHelper.findOrCreateFileInTree(
-                    context = context,
+                val docUri = findOrCreateFileInTree(
                     treeUri = treeUri,
                     fileName = fileName,
                     mimeType = format.mimeType
@@ -629,16 +654,121 @@ class NoteExporter(private val context: Context) {
                 } ?: error("Unable to write $fileName.")
                 backupFolderName.ifBlank { "Selected Folder" }
             } else {
-                StorageFileHelper.writeDownloadsFile(
-                    context = context,
+                saveBytesToDownloadsFolder(
                     fileName = fileName,
                     mimeType = format.mimeType,
                     bytes = bytes
                 )
-                StorageFileHelper.DOWNLOADS_DISPLAY_PATH
+                NoteBackupManager.DOWNLOADS_DISPLAY_PATH
             }
         }
     }
+
+    private fun saveBytesToDownloadsFolder(
+        fileName: String,
+        mimeType: String,
+        bytes: ByteArray
+    ) {
+        val resolver = context.contentResolver
+        val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/${NoteBackupManager.DOWNLOADS_FOLDER_NAME}"
+        val selection =
+            "(${MediaStore.Downloads.RELATIVE_PATH} = ? OR ${MediaStore.Downloads.RELATIVE_PATH} = ?) AND ${MediaStore.Downloads.DISPLAY_NAME} = ?"
+        val selectionArgs = arrayOf("$relativePath/", relativePath, fileName)
+
+        val existingUri = runCatching {
+            resolver.query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Downloads._ID),
+                selection,
+                selectionArgs,
+                null
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(MediaStore.Downloads._ID)
+                if (cursor.moveToFirst() && idIdx >= 0) {
+                    ContentUris.withAppendedId(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        cursor.getLong(idIdx)
+                    )
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+
+        if (existingUri != null) {
+            val updated = runCatching {
+                resolver.openOutputStream(existingUri, "wt")?.use { stream ->
+                    stream.write(bytes)
+                    stream.flush()
+                } ?: error("Null output stream")
+            }.isSuccess
+            if (updated) return
+            runCatching { resolver.delete(existingUri, null, null) }
+        }
+
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+            put(MediaStore.Downloads.MIME_TYPE, mimeType)
+            put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: error("Could not create $fileName in ${NoteBackupManager.DOWNLOADS_DISPLAY_PATH}.")
+        try {
+            resolver.openOutputStream(uri, "w")?.use { stream ->
+                stream.write(bytes)
+                stream.flush()
+            } ?: error("Could not open $fileName for writing.")
+            val publishValues = ContentValues().apply {
+                put(MediaStore.Downloads.IS_PENDING, 0)
+            }
+            resolver.update(uri, publishValues, null, null)
+        } catch (t: Throwable) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw t
+        }
+    }
+
+    private fun findOrCreateFileInTree(
+        treeUri: Uri,
+        fileName: String,
+        mimeType: String
+    ): Uri? {
+        val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME
+        )
+        context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+            val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            while (cursor.moveToNext()) {
+                val name = if (nameIdx >= 0) cursor.getString(nameIdx) else null
+                if (name == fileName && idIdx >= 0) {
+                    val docId = cursor.getString(idIdx)
+                    return DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                }
+            }
+        }
+        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+        return DocumentsContract.createDocument(
+            context.contentResolver,
+            parentDocUri,
+            mimeType,
+            fileName
+        )
+    }
+
+    suspend fun createShareIntent(
+        noteWithItems: NoteWithItems,
+        format: ExportFormat,
+        isDark: Boolean
+    ): Result<Intent> = createBatchShareIntent(
+        notes = listOf(noteWithItems),
+        format = format,
+        isDark = isDark
+    )
 
     suspend fun createBatchShareIntent(
         notes: List<NoteWithItems>,
@@ -648,27 +778,10 @@ class NoteExporter(private val context: Context) {
         if (notes.isEmpty()) return@withContext Result.failure(IllegalArgumentException("No notes selected"))
 
         if (format == ExportFormat.TEXT) {
-            return@withContext runCatching {
-                val isSingle = notes.size == 1
-                val subject = if (isSingle) {
-                    notes.first().note.title.ifBlank { "Son Note" }
-                } else {
-                    "${notes.size} Notes from Son Note"
-                }
-                val textPayload = if (isSingle) {
-                    formatAsPlainText(notes.first())
-                } else {
-                    notes.joinToString("\n\n────────────────────────\n\n") { entry ->
-                        formatAsPlainText(entry).trimEnd()
-                    }
-                }
-                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = ExportFormat.TEXT.mimeType
-                    putExtra(Intent.EXTRA_SUBJECT, subject)
-                    putExtra(Intent.EXTRA_TEXT, textPayload)
-                }
-                val title = if (isSingle) "Share note" else "Share ${notes.size} notes"
-                Intent.createChooser(sendIntent, title)
+            return@withContext if (notes.size == 1) {
+                createTextShareIntent(notes.first())
+            } else {
+                createBatchTextShareIntent(notes)
             }
         }
 
@@ -677,9 +790,26 @@ class NoteExporter(private val context: Context) {
             exportsDir.listFiles()?.forEach { old -> old.delete() }
 
             val uris = ArrayList<Uri>(notes.size)
-            StorageFileHelper.buildUniqueFileNames(notes, format).forEach { (entry, fileName) ->
-                val file = File(exportsDir, fileName)
-                file.writeBytes(renderFormatBytes(entry, format, isDark))
+            val usedNames = mutableSetOf<String>()
+            notes.forEach { entry ->
+                val suggested = buildSuggestedFileName(entry, format)
+                val baseName = suggested.removeSuffix(".${format.extension}")
+                var candidate = suggested
+                if (!usedNames.add(candidate.lowercase())) {
+                    candidate = "$baseName (${entry.note.id}).${format.extension}"
+                    var suffix = 2
+                    while (!usedNames.add(candidate.lowercase())) {
+                        candidate = "$baseName (${entry.note.id}-$suffix).${format.extension}"
+                        suffix++
+                    }
+                }
+                val bytes = when (format) {
+                    ExportFormat.PDF -> renderPdfBytes(entry)
+                    ExportFormat.IMAGE -> renderImageBytes(entry, isDark = isDark)
+                    ExportFormat.TEXT -> formatAsPlainText(entry).toByteArray(Charsets.UTF_8)
+                }
+                val file = File(exportsDir, candidate)
+                file.writeBytes(bytes)
                 uris.add(
                     FileProvider.getUriForFile(
                         context,
@@ -720,15 +850,93 @@ class NoteExporter(private val context: Context) {
         }
     }
 
-    private fun renderFormatBytes(
-        noteWithItems: NoteWithItems,
-        format: ExportFormat,
-        isDark: Boolean
-    ): ByteArray {
-        return when (format) {
-            ExportFormat.TEXT -> formatAsPlainText(noteWithItems).toByteArray(Charsets.UTF_8)
-            ExportFormat.PDF -> renderPdfBytes(noteWithItems)
-            ExportFormat.IMAGE -> renderImageBytes(noteWithItems, isDark = isDark)
+    fun createTextShareIntent(noteWithItems: NoteWithItems): Result<Intent> {
+        return runCatching {
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, noteWithItems.note.title.ifBlank { "Son Note" })
+                putExtra(Intent.EXTRA_TEXT, formatAsPlainText(noteWithItems))
+            }
+            Intent.createChooser(sendIntent, "Share note")
+        }
+    }
+
+    fun createBatchTextShareIntent(notes: List<NoteWithItems>): Result<Intent> {
+        return runCatching {
+            val combined = notes.joinToString("\n\n────────────────────────\n\n") { entry ->
+                formatAsPlainText(entry).trimEnd()
+            }
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "${notes.size} Notes from Son Note")
+                putExtra(Intent.EXTRA_TEXT, combined)
+            }
+            Intent.createChooser(sendIntent, "Share ${notes.size} notes")
+        }
+    }
+
+    fun printNote(activityContext: Context, noteWithItems: NoteWithItems): Result<Unit> {
+        return runCatching {
+            val hostContext = findActivity(activityContext) ?: activityContext
+            val printManager = hostContext.getSystemService(Context.PRINT_SERVICE) as? PrintManager
+                ?: error("Print service is unavailable on this device.")
+            val jobName = noteWithItems.note.title.trim().ifEmpty { "Son Note" }
+            val fileName = buildSuggestedFileName(noteWithItems, ExportFormat.PDF)
+
+            val adapter = object : PrintDocumentAdapter() {
+                private var pdfBytes: ByteArray? = null
+
+                override fun onLayout(
+                    oldAttributes: PrintAttributes?,
+                    newAttributes: PrintAttributes,
+                    cancellationSignal: CancellationSignal?,
+                    callback: LayoutResultCallback,
+                    extras: Bundle?
+                ) {
+                    if (cancellationSignal?.isCanceled == true) {
+                        callback.onLayoutCancelled()
+                        return
+                    }
+                    pdfBytes = renderPdfBytes(noteWithItems)
+                    val info = PrintDocumentInfo.Builder(fileName)
+                        .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                        .setPageCount(PrintDocumentInfo.PAGE_COUNT_UNKNOWN)
+                        .build()
+                    callback.onLayoutFinished(info, true)
+                }
+
+                override fun onWrite(
+                    pages: Array<out PageRange>,
+                    destination: ParcelFileDescriptor,
+                    cancellationSignal: CancellationSignal?,
+                    callback: WriteResultCallback
+                ) {
+                    if (cancellationSignal?.isCanceled == true) {
+                        callback.onWriteCancelled()
+                        return
+                    }
+                    try {
+                        val bytes = pdfBytes ?: renderPdfBytes(noteWithItems)
+                        FileOutputStream(destination.fileDescriptor).use { output ->
+                            output.write(bytes)
+                            output.flush()
+                        }
+                        callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+                    } catch (t: Throwable) {
+                        callback.onWriteFailed(t.localizedMessage ?: "Unable to print note.")
+                    }
+                }
+            }
+
+            printManager.print(jobName, adapter, null)
+        }
+    }
+
+    private tailrec fun findActivity(context: Context): Activity? {
+        return when (context) {
+            is Activity -> context
+            is ContextWrapper -> findActivity(context.baseContext)
+            else -> null
         }
     }
 }

@@ -22,10 +22,6 @@ android {
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
-  androidResources {
-    localeFilters += listOf("en")
-  }
-
   val enableAbiSplits = project.findProperty("enableAbiSplits")?.toString()?.toBoolean() ?: false
   if (enableAbiSplits) {
     splits {
@@ -87,9 +83,6 @@ android {
         "META-INF/LICENSE*",
         "META-INF/NOTICE*",
         "META-INF/*.version",
-        "META-INF/INDEX.LIST",
-        "META-INF/AL2.0",
-        "META-INF/LGPL2.1",
         "DebugProbesKt.bin",
         "kotlin-tooling-metadata.json"
       )

@@ -19,6 +19,13 @@ class FolioTypeConverters {
     @TypeConverter
     fun toNoteType(value: String): NoteType =
         runCatching { NoteType.valueOf(value) }.getOrDefault(NoteType.TEXT)
+
+    @TypeConverter
+    fun fromTextAlignment(alignment: NoteTextAlignment): String = alignment.name
+
+    @TypeConverter
+    fun toTextAlignment(value: String): NoteTextAlignment =
+        runCatching { NoteTextAlignment.valueOf(value) }.getOrDefault(NoteTextAlignment.LEFT)
 }
 
 @Database(
@@ -28,7 +35,7 @@ class FolioTypeConverters {
         TagEntity::class,
         NoteTagCrossRef::class
     ],
-    version = 4,
+    version = 6,
     exportSchema = false
 )
 @TypeConverters(FolioTypeConverters::class)
@@ -116,6 +123,19 @@ abstract class FolioDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `notes` ADD COLUMN `textSizeSp` INTEGER NOT NULL DEFAULT 16")
+                db.execSQL("ALTER TABLE `notes` ADD COLUMN `textAlignment` TEXT NOT NULL DEFAULT 'LEFT'")
+            }
+        }
+
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `notes` ADD COLUMN `headingTextSizeSp` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): FolioDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -123,7 +143,7 @@ abstract class FolioDatabase : RoomDatabase() {
                     FolioDatabase::class.java,
                     "folio_notes.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .addCallback(object : Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             super.onCreate(db)

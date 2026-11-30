@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,17 +18,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Share
@@ -46,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -53,6 +53,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -61,9 +62,10 @@ import com.example.data.local.ChecklistItemEntity
 import com.example.data.local.NoteType
 import com.example.data.local.NoteWithItems
 import com.example.data.preferences.AppSettings
+import com.example.data.preferences.ThemeMode
 import com.example.ui.components.ColoredTagChip
 import com.example.ui.theme.NotePaperTint
-import com.example.ui.theme.isDarkTheme
+import com.example.ui.theme.TagColor
 import com.example.util.DateUtils
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
@@ -72,6 +74,7 @@ fun NoteCard(
     noteWithItems: NoteWithItems,
     settings: AppSettings,
     isGrid: Boolean,
+    gridColumns: Int = 1,
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
     onClick: () -> Unit,
@@ -79,12 +82,18 @@ fun NoteCard(
     onTogglePin: () -> Unit,
     onShareClick: () -> Unit,
     onSaveClick: () -> Unit,
+    onPrintClick: () -> Unit,
     onDeleteClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val note = noteWithItems.note
     val haptic = LocalHapticFeedback.current
-    val isDark = settings.themeMode.isDarkTheme()
+    val systemDark = isSystemInDarkTheme()
+    val isDark = when (settings.themeMode) {
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+        ThemeMode.SYSTEM -> systemDark
+    }
     var menuExpanded by remember { mutableStateOf(false) }
 
     val tint = NotePaperTint.fromIndex(note.colorIndex)
@@ -102,15 +111,21 @@ fun NoteCard(
         label = "noteCardColor"
     )
 
-    val borderColor = when {
-        isSelected -> MaterialTheme.colorScheme.secondary
-        note.isPinned -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
-        else -> MaterialTheme.colorScheme.outlineVariant
+    val noteTags = noteWithItems.sortedTags
+    val tagBorderColors = remember(noteTags) {
+        noteTags.map { TagColor.fromIndex(it.colorIndex).dotColor }.distinct()
     }
     val borderWidth = when {
         isSelected -> 2.dp
-        note.isPinned -> 1.5.dp
+        tagBorderColors.isNotEmpty() || note.isPinned -> 1.5.dp
         else -> 1.dp
+    }
+    val cardBorder = when {
+        isSelected -> BorderStroke(borderWidth, MaterialTheme.colorScheme.secondary)
+        tagBorderColors.size == 1 -> BorderStroke(borderWidth, tagBorderColors.first())
+        tagBorderColors.size > 1 -> BorderStroke(borderWidth, Brush.linearGradient(tagBorderColors))
+        note.isPinned -> BorderStroke(borderWidth, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f))
+        else -> BorderStroke(borderWidth, MaterialTheme.colorScheme.outlineVariant)
     }
 
     Surface(
@@ -128,111 +143,67 @@ fun NoteCard(
             ),
         shape = RoundedCornerShape(18.dp),
         color = cardColor,
-        border = BorderStroke(borderWidth, borderColor),
+        border = cardBorder,
         tonalElevation = if (isSelected) 3.dp else 1.dp
     ) {
+        val isCompactGrid = isGrid && gridColumns >= 3
+        val horizontalPad = when {
+            isGrid && gridColumns >= 4 -> 8.dp
+            isCompactGrid -> 10.dp
+            isGrid -> 12.dp
+            else -> 16.dp
+        }
+        val verticalPad = if (isCompactGrid) 10.dp else 12.dp
+        val actionButtonSize = when {
+            isGrid && gridColumns >= 4 -> 22.dp
+            isCompactGrid -> 26.dp
+            isGrid -> 30.dp
+            else -> 34.dp
+        }
+        val pinIconSize = if (isCompactGrid) 14.dp else 16.dp
+        val moreIconSize = if (isCompactGrid) 15.dp else 17.dp
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .padding(horizontal = horizontalPad, vertical = verticalPad)
         ) {
-            // Top badge & quick actions row
+            // Heading row with Pin and 3-dot menu directly in front of Heading
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    val isChecklist = note.type == NoteType.CHECKLIST
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (isChecklist) {
-                            MaterialTheme.colorScheme.tertiaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isChecklist) {
-                                    Icons.Outlined.CheckBox
-                                } else {
-                                    Icons.Outlined.Description
-                                },
-                                contentDescription = null,
-                                modifier = Modifier.size(12.dp),
-                                tint = if (isChecklist) {
-                                    MaterialTheme.colorScheme.onTertiaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                            Text(
-                                text = if (isChecklist) {
-                                    "${noteWithItems.checkedCount}/${noteWithItems.items.size}"
-                                } else {
-                                    "Note"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isChecklist) {
-                                    MaterialTheme.colorScheme.onTertiaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                        }
-                    }
-
-                    if (note.isPinned) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.PushPin,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(11.dp),
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
-                                if (!isGrid) {
-                                    Text(
-                                        text = "Pinned",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (tint != NotePaperTint.IVORY && settings.showPaperTints) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(tint.accentDot)
-                        )
-                    }
+                val hasTitle = note.title.isNotBlank()
+                val titleStyle = when {
+                    !isGrid -> MaterialTheme.typography.titleLarge
+                    isCompactGrid -> MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    else -> MaterialTheme.typography.titleMedium
                 }
+                Text(
+                    text = if (hasTitle) note.title else stringResource(R.string.untitled_note),
+                    style = titleStyle.copy(
+                        fontStyle = if (hasTitle) FontStyle.Normal else FontStyle.Italic
+                    ),
+                    color = if (hasTitle) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    },
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(top = if (isCompactGrid) 1.dp else 2.dp)
+                )
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (isSelectionMode) {
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(actionButtonSize)
                                 .testTag("note_selection_indicator_${note.id}"),
                             contentAlignment = Alignment.Center
                         ) {
@@ -243,7 +214,7 @@ fun NoteCard(
                                     Icons.Outlined.Circle
                                 },
                                 contentDescription = if (isSelected) "Selected" else "Not selected",
-                                modifier = Modifier.size(22.dp),
+                                modifier = Modifier.size(if (isCompactGrid) 18.dp else 22.dp),
                                 tint = if (isSelected) {
                                     MaterialTheme.colorScheme.secondary
                                 } else {
@@ -255,7 +226,7 @@ fun NoteCard(
                         IconButton(
                             onClick = onTogglePin,
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(actionButtonSize)
                                 .testTag("pin_note_${note.id}")
                         ) {
                             Icon(
@@ -265,7 +236,7 @@ fun NoteCard(
                                     Icons.Outlined.PushPin
                                 },
                                 contentDescription = if (note.isPinned) "Unpin note" else "Pin note",
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(pinIconSize),
                                 tint = if (note.isPinned) {
                                     MaterialTheme.colorScheme.secondary
                                 } else {
@@ -278,13 +249,13 @@ fun NoteCard(
                             IconButton(
                                 onClick = { menuExpanded = true },
                                 modifier = Modifier
-                                    .size(34.dp)
+                                    .size(actionButtonSize)
                                     .testTag("note_more_${note.id}")
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.MoreVert,
                                     contentDescription = "More actions",
-                                    modifier = Modifier.size(17.dp),
+                                    modifier = Modifier.size(moreIconSize),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                                 )
                             }
@@ -322,6 +293,20 @@ fun NoteCard(
                                     modifier = Modifier.testTag("note_menu_save_${note.id}")
                                 )
                                 DropdownMenuItem(
+                                    text = { Text("Print") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Print,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onPrintClick()
+                                    },
+                                    modifier = Modifier.testTag("note_menu_print_${note.id}")
+                                )
+                                DropdownMenuItem(
                                     text = {
                                         Text(
                                             text = "Delete",
@@ -347,51 +332,34 @@ fun NoteCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // Heading / Title (List View shows ONLY heading; Grid View also shows preview)
-            val hasTitle = note.title.isNotBlank()
-            Text(
-                text = if (hasTitle) note.title else stringResource(R.string.untitled_note),
-                style = MaterialTheme.typography.titleLarge.copy(
-                    fontStyle = if (hasTitle) FontStyle.Normal else FontStyle.Italic
-                ),
-                color = if (hasTitle) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                },
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-
             // Content preview ONLY shown in Grid View (List View shows heading only)
             if (isGrid) {
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(if (isCompactGrid) 4.dp else 6.dp))
+                val maxPreviewLines = if (settings.gridRows <= 2) 5 else 3
                 if (note.type == NoteType.TEXT) {
                     if (note.body.isNotBlank()) {
                         Text(
                             text = note.body.trim(),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 3,
+                            maxLines = maxPreviewLines,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 } else if (settings.showChecklistPreview) {
                     val sorted = noteWithItems.sortedItems
-                    val visibleItems = sorted.take(3)
+                    val visibleItems = sorted.take(maxPreviewLines)
                     if (visibleItems.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                             visibleItems.forEach { item ->
                                 ChecklistPreviewRow(
                                     item = item,
                                     strikeThrough = settings.strikeThroughCompleted
                                 )
                             }
-                            if (sorted.size > 3) {
+                            if (sorted.size > maxPreviewLines) {
                                 Text(
-                                    text = "+${sorted.size - 3} more",
+                                    text = "+${sorted.size - maxPreviewLines} more",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                                     modifier = Modifier.padding(start = 2.dp)
@@ -405,41 +373,8 @@ fun NoteCard(
                 Spacer(modifier = Modifier.height(8.dp))
             }
 
-            // Colored Tag Pills
-            val noteTags = noteWithItems.sortedTags
-            if (settings.showTagsOnCards && noteTags.isNotEmpty()) {
-                val maxTagsToShow = if (isGrid) 2 else 3
-                val visibleTags = noteTags.take(maxTagsToShow)
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    visibleTags.forEach { tag ->
-                        ColoredTagChip(
-                            tag = tag,
-                            isDark = isDark,
-                            compact = true
-                        )
-                    }
-                    if (settings.showTagsOnCards && noteTags.size > maxTagsToShow) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.surfaceVariant
-                        ) {
-                            Text(
-                                text = "+${noteTags.size - maxTagsToShow}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-            }
-
-            // Footer Date Row
+            // Footer Row: Date (bottom-left) and Note Labels (bottom-right)
+            val showTags = settings.showTagsOnCards && noteTags.isNotEmpty()
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -452,8 +387,42 @@ fun NoteCard(
                         DateUtils.formatNoteDate(note.updatedAt)
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                    maxLines = 1,
+                    softWrap = false
                 )
+
+                if (showTags) {
+                    val maxTagsToShow = if (isGrid) 1 else 3
+                    val visibleTags = noteTags.take(maxTagsToShow)
+                    Spacer(modifier = Modifier.width(if (isCompactGrid) 4.dp else 8.dp))
+                    FlowRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        visibleTags.forEach { tag ->
+                            ColoredTagChip(
+                                tag = tag,
+                                isDark = isDark,
+                                compact = true
+                            )
+                        }
+                        if (noteTags.size > maxTagsToShow) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(
+                                    text = "+${noteTags.size - maxTagsToShow}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -468,7 +437,7 @@ private fun ChecklistPreviewRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 1.dp, horizontal = 2.dp),
+            .padding(vertical = 0.dp, horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
