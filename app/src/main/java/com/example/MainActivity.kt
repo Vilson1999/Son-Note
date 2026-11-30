@@ -31,9 +31,11 @@ import com.example.ui.notes.NotesListScreen
 import com.example.ui.notes.NotesListViewModel
 import com.example.ui.settings.SettingsScreen
 import com.example.ui.settings.SettingsViewModel
+import com.example.ui.splash.SplashScreen
 import com.example.ui.theme.FolioTheme
 
 private object FolioRoutes {
+    const val SPLASH = "splash"
     const val NOTES_LIST = "notes_list"
     const val NOTE_EDITOR = "note_editor?noteId={noteId}&noteType={noteType}"
     const val SETTINGS = "settings"
@@ -84,12 +86,27 @@ class MainActivity : ComponentActivity() {
 
                 NavHost(
                     navController = navController,
-                    startDestination = FolioRoutes.NOTES_LIST,
+                    startDestination = FolioRoutes.SPLASH,
                     enterTransition = { fadeIn() + slideInHorizontally { it / 12 } },
                     exitTransition = { fadeOut() },
                     popEnterTransition = { EnterTransition.None + fadeIn() },
                     popExitTransition = { fadeOut() + slideOutHorizontally { it / 12 } }
                 ) {
+                    composable(
+                        route = FolioRoutes.SPLASH,
+                        enterTransition = { EnterTransition.None },
+                        exitTransition = { fadeOut() }
+                    ) {
+                        SplashScreen(
+                            onFinished = {
+                                navController.navigate(FolioRoutes.NOTES_LIST) {
+                                    popUpTo(FolioRoutes.SPLASH) { inclusive = true }
+                                    launchSingleTop = true
+                                }
+                            }
+                        )
+                    }
+
                     composable(FolioRoutes.NOTES_LIST) {
                         val listViewModel: NotesListViewModel = viewModel(
                             factory = NotesListViewModel.Factory(

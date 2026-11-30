@@ -76,15 +76,30 @@ android {
     compose = true
     buildConfig = true
   }
+  androidResources {
+    localeFilters += listOf("en")
+  }
   packaging {
+    dex {
+      useLegacyPackaging = true
+    }
+    jniLibs {
+      useLegacyPackaging = true
+    }
     resources {
       excludes += listOf(
         "META-INF/*.kotlin_module",
         "META-INF/LICENSE*",
         "META-INF/NOTICE*",
         "META-INF/*.version",
+        "META-INF/AL2.0",
+        "META-INF/LGPL2.1",
+        "META-INF/DEPENDENCIES",
+        "META-INF/README*",
+        "META-INF/INDEX.LIST",
         "DebugProbesKt.bin",
-        "kotlin-tooling-metadata.json"
+        "kotlin-tooling-metadata.json",
+        "kotlin/**/*.kotlin_builtins"
       )
     }
   }

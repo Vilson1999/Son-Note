@@ -1,5 +1,6 @@
 # R8 minification & compression rules for Son Note
 -keepattributes SourceFile,LineNumberTable,*Annotation*
+-renamesourcefileattribute S
 -repackageclasses 'o'
 -allowaccessmodification
 
