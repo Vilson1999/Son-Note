@@ -4,6 +4,7 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
@@ -32,6 +33,7 @@ import java.util.Collections
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.File
 import java.io.InputStreamReader
 
 sealed interface BackupResult {
@@ -311,7 +313,11 @@ class NoteBackupManager(
                 // Remove stale files previously created by Son Note that no longer exist
                 existingFiles.forEach { (existingName, existingUri) ->
                     if (!desiredFiles.containsKey(existingName)) {
-                        runCatching { context.contentResolver.delete(existingUri, null, null) }
+                        if (existingUri.scheme == "file") {
+                            runCatching { existingUri.path?.let { File(it).delete() } }
+                        } else {
+                            runCatching { context.contentResolver.delete(existingUri, null, null) }
+                        }
                     }
                 }
 
@@ -494,7 +500,24 @@ class NoteBackupManager(
         }
     }
 
+    private fun legacyDownloadsDir(): File {
+        val base = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+        return File(base, DOWNLOADS_FOLDER_NAME).apply {
+            if (!exists()) mkdirs()
+        }
+    }
+
     private fun queryDownloadsFiles(): Map<String, Uri> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            val result = LinkedHashMap<String, Uri>()
+            legacyDownloadsDir().listFiles()?.forEach { file ->
+                if (file.isFile) {
+                    result[file.name] = Uri.fromFile(file)
+                }
+            }
+            return result
+        }
+
         val resolver = context.contentResolver
         val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/$DOWNLOADS_FOLDER_NAME"
         val projection = arrayOf(
@@ -537,6 +560,11 @@ class NoteBackupManager(
         bytes: ByteArray,
         existingUri: Uri?
     ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            File(legacyDownloadsDir(), fileName).writeBytes(bytes)
+            return
+        }
+
         val resolver = context.contentResolver
         if (existingUri != null) {
             val updated = runCatching {

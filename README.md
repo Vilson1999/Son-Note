@@ -5,21 +5,22 @@
     </td>
     <td valign="middle">
       <h1>Son Note</h1>
-      <p>
-        <strong>Private, 100% Offline Notes &amp; Tick-List App for Android</strong><br />
-        <sub>Crafted by <strong>Vilson Sonkar</strong> &bull; Version <code>1.0</code> &bull; Android 10+ (SDK 29 &ndash; 36)</sub>
-      </p>
     </td>
   </tr>
 </table>
 
+<p>
+  <strong>Private, 100% Offline Notes &amp; Tick-List App for Android</strong><br />
+  <sub>Crafted by <strong>Vilson Sonkar</strong> &bull; Version <code>1.0</code> &bull; Android 9+ (SDK 28 &ndash; 36)</sub>
+</p>
+
 <p align="left">
-  <!-- Release & Beta Build Icons -->
+  <!-- Release & Workflow Badges -->
   <a href="../../releases">
     <img src="https://img.shields.io/badge/Release_Build-v1.0_APK-2EA44F?style=for-the-badge&logo=android&logoColor=white" alt="Release Build" />
   </a>
-  <a href="../../actions/workflows/build-apk.yml">
-    <img src="https://img.shields.io/badge/Beta_Build-Pre--Release-F59E0B?style=for-the-badge&logo=githubactions&logoColor=white" alt="Beta Build" />
+  <a href="../../actions/workflows/release-apk.yml">
+    <img src="https://img.shields.io/badge/GitHub_Actions-Auto_Release-F59E0B?style=for-the-badge&logo=githubactions&logoColor=white" alt="GitHub Actions Auto Release" />
   </a>
   <!-- App Languages Icons -->
   <img src="https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin" />
@@ -72,17 +73,17 @@ All preferences live neatly inside expandable Setting Folders:
 ### Release & Beta Channels
 | Build Type | Status Icon | Description | Naming Convention |
 | :--- | :---: | :--- | :--- |
-| **Release Build** | ![Release](https://img.shields.io/badge/Release-Signed_%26_Minified-2EA44F?style=flat-square&logo=android&logoColor=white) | ProGuard-minified, resource-shrunk split APKs published via GitHub Releases | `SonNote-1.0-Arm64.apk`<br>`SonNote-1.0-Arm.apk`<br>`SonNote-1.0-universal.apk` |
-| **Beta Build** | ![Beta](https://img.shields.io/badge/Beta-Debug_%2F_Pre--release-F59E0B?style=flat-square&logo=githubactions&logoColor=white) | Pre-release / test builds generated from CI workflow runs (`workflow_dispatch`) | `SonNote-<version>-*.apk` |
+| **Release Build** | ![Release](https://img.shields.io/badge/Release-Signed_%26_Minified-2EA44F?style=flat-square&logo=android&logoColor=white) | ProGuard-minified, resource-shrunk split APKs published via GitHub Releases | `SonNote-1.0-arm64.apk`<br>`SonNote-1.0-arm.apk`<br>`SonNote-1.0-universal.apk` |
+| **Manual / Tag CI** | ![CI](https://img.shields.io/badge/Workflow-Manual_%2F_Tag-F59E0B?style=flat-square&logo=githubactions&logoColor=white) | Automated APK release workflow via `push`, `release`, or `workflow_dispatch` | `SonNote-<version>-*.apk` |
 
 ### Supported Architectures (Split APKs)
-- **ARM64 (`arm64-v8a`)**: `SonNote-1.0-Arm64.apk` — Modern 64-bit Android devices (recommended).
-- **ARMv7 (`armeabi-v7a`)**: `SonNote-1.0-Arm.apk` — Legacy 32-bit ARM devices.
+- **ARM64 (`arm64-v8a`)**: `SonNote-1.0-arm64.apk` — Modern 64-bit Android devices (recommended).
+- **ARMv7 (`armeabi-v7a`)**: `SonNote-1.0-arm.apk` — Legacy 32-bit ARM devices.
 - **Universal**: `SonNote-1.0-universal.apk` — Compatible across all supported ABIs.
 
 ### Google Play Protect & Verification
 - Every Release APK includes verified Google dependency metadata (`dependenciesInfo`), `usesCleartextTraffic="false"`, zero dangerous/internet permissions, and non-debuggable R8-minified bytecode.
-- CI verifies all release APKs using `zipalign`, `apksigner` (APK Signature Scheme v2), and `aapt2` checks, and publishes `SHA256SUMS.txt` alongside the signing certificate fingerprint.
+- CI verifies all release APKs using `zipalign`, `apksigner` (APK Signature Schemes v1, v2, and v3), and `aapt2` checks, uploading only the three separate signed APKs to GitHub Releases.
 - **For consistent developer identity in Google Play Protect across updates**, add `KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` in your GitHub Repository Secrets. During APK installation on Android, allow **Google Play Protect** to scan the APK when prompted.
 
 ---
@@ -97,9 +98,9 @@ All preferences live neatly inside expandable Setting Folders:
 | **UI Framework** | Jetpack Compose + Material Design 3 |
 | **Local Persistence** | Room (`2.7.0`) + Preferences DataStore (`1.1.7`) |
 | **Supported Languages (UI)** | English (`en`) |
-| **SDK Range** | Min SDK `29` (Android 10) &ndash; Target / Compile SDK `36` |
+| **SDK Range** | Min SDK `28` (Android 9) &ndash; Target / Compile SDK `36` |
 | **Build Toolchain** | Gradle `9.3.1` (Kotlin DSL) &bull; AGP `9.1.1` &bull; JDK `21` |
-| **CI/CD Workflow** | [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) |
+| **CI/CD Workflow** | [`.github/workflows/release-apk.yml`](.github/workflows/release-apk.yml) |
 
 ---
 

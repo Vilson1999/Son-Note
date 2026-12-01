@@ -15,6 +15,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Environment
@@ -669,6 +670,16 @@ class NoteExporter(private val context: Context) {
         mimeType: String,
         bytes: ByteArray
     ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            val dir = File(
+                context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir,
+                NoteBackupManager.DOWNLOADS_FOLDER_NAME
+            )
+            if (!dir.exists()) dir.mkdirs()
+            File(dir, fileName).writeBytes(bytes)
+            return
+        }
+
         val resolver = context.contentResolver
         val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/${NoteBackupManager.DOWNLOADS_FOLDER_NAME}"
         val selection =

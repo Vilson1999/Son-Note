@@ -132,7 +132,7 @@ jobs:
               --v1-signing-enabled true \
               --v2-signing-enabled true \
               --v3-signing-enabled true \
-              --min-sdk-version 29 \
+              --min-sdk-version 28 \
               "$apk"
             "$ZIPALIGN" -c -v 4 "$apk" >/dev/null
             "$APKSIGNER" verify --verbose --print-certs "$apk"

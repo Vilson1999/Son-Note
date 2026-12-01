@@ -314,7 +314,7 @@ fun SettingsScreen(
                             label = "Local Storage",
                             value = "${uiState.textNotesCount} notes, ${uiState.checklistNotesCount} lists, ${uiState.tagsCount} labels"
                         )
-                        AboutRow(label = "Version", value = "1.0 (SDK 29–36)")
+                        AboutRow(label = "Version", value = "1.0 (SDK 28–36)")
                     }
                 }
             }
