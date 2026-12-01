@@ -153,22 +153,11 @@ fun SettingsScreen(
                     // Folder 1: Grid View Layout
                     SettingFolderCard(
                         title = "Grid View",
-                        subtitle = "${settings.gridRows} rows × ${settings.gridColumns} columns",
+                        subtitle = "${settings.gridColumns} columns × ${settings.gridRows} rows",
                         expanded = SettingFolder.GRID_VIEW.key in settings.expandedFolders,
                         onToggle = { viewModel.toggleFolder(SettingFolder.GRID_VIEW.key) },
                         testTag = "folder_grid_view"
                     ) {
-                        NumberCountSelectorRow(
-                            title = "Rows",
-                            subtitle = "Notes rows shown in grid view (default $DEFAULT_GRID_ROWS)",
-                            options = AVAILABLE_GRID_ROWS,
-                            selected = settings.gridRows,
-                            onSelect = viewModel::setGridRows,
-                            tagPrefix = "grid_rows"
-                        )
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
                         NumberCountSelectorRow(
                             title = "Columns",
                             subtitle = "Notes columns across grid view (default $DEFAULT_GRID_COLUMNS)",
@@ -176,6 +165,17 @@ fun SettingsScreen(
                             selected = settings.gridColumns,
                             onSelect = viewModel::setGridColumns,
                             tagPrefix = "grid_columns"
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        NumberCountSelectorRow(
+                            title = "Rows",
+                            subtitle = "Notes rows shown in grid view (default $DEFAULT_GRID_ROWS)",
+                            options = AVAILABLE_GRID_ROWS,
+                            selected = settings.gridRows,
+                            onSelect = viewModel::setGridRows,
+                            tagPrefix = "grid_rows"
                         )
                     }
 

@@ -48,7 +48,6 @@ import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -104,6 +103,7 @@ import com.example.data.local.NoteWithItems
 import com.example.data.local.ORIGINAL_NOTE_TEXT_SIZE_SP
 import com.example.data.preferences.HeadingSize
 import com.example.data.preferences.ThemeMode
+import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.ExportNoteDialog
 import com.example.ui.components.ShareSaveDialogMode
 import com.example.ui.components.TagPickerDialog
@@ -860,38 +860,14 @@ fun NoteEditorScreen(
     }
 
     if (showDeleteConfirm) {
-        AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            title = {
-                Text(
-                    text = stringResource(R.string.delete_confirm_title),
-                    style = MaterialTheme.typography.titleLarge
-                )
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.delete_confirm_title),
+            message = stringResource(R.string.delete_confirm_message),
+            onConfirm = {
+                showDeleteConfirm = false
+                viewModel.deleteCurrentNote(onNavigateBack)
             },
-            text = {
-                Text(
-                    text = stringResource(R.string.delete_confirm_message),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeleteConfirm = false
-                        viewModel.deleteCurrentNote(onNavigateBack)
-                    }
-                ) {
-                    Text(
-                        text = stringResource(R.string.delete_action),
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text(text = stringResource(R.string.cancel_action))
-                }
-            }
+            onDismiss = { showDeleteConfirm = false }
         )
     }
 
@@ -913,7 +889,7 @@ fun NoteEditorScreen(
 
     exportRequest?.let { request ->
         ExportNoteDialog(
-            noteWithItems = request.noteWithItems,
+            notes = listOf(request.noteWithItems),
             noteExporter = noteExporter,
             isDark = isDark,
             mode = request.mode,

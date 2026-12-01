@@ -1,7 +1,6 @@
 package com.example.data.backup
 
 import android.content.ContentUris
-import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.os.Build
@@ -29,12 +28,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.util.Collections
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
 import java.io.File
-import java.io.InputStreamReader
+import java.util.Collections
 
 sealed interface BackupResult {
     data class Success(val noteCount: Int, val tagCount: Int, val timestamp: Long) : BackupResult
@@ -292,23 +289,8 @@ class NoteBackupManager(
     suspend fun backupToDownloadsSonNoteFolder(): BackupResult = withContext(Dispatchers.IO) {
         backupMutex.withLock {
             runCatching {
-                val notes = notesRepository.allNotesFlow.first()
-                val tags = notesRepository.allTagsFlow.first()
-                val now = System.currentTimeMillis()
-                val json = serializeBackupJson(
-                    notes = notes,
-                    tags = tags,
-                    exportedAt = now
-                )
-
+                val (notes, tags, now, desiredFiles) = buildBackupFiles()
                 val existingFiles = queryDownloadsFiles()
-                val desiredFiles = LinkedHashMap<String, Pair<String, ByteArray>>()
-                desiredFiles[BACKUP_FILE_NAME] = BACKUP_MIME_TYPE to json.toByteArray(Charsets.UTF_8)
-
-                buildUniqueTextFileNames(notes).forEach { (entry, fileName) ->
-                    val textBytes = NoteExporter.formatAsPlainText(entry).toByteArray(Charsets.UTF_8)
-                    desiredFiles[fileName] = ExportFormat.TEXT.mimeType to textBytes
-                }
 
                 // Remove stale files previously created by Son Note that no longer exist
                 existingFiles.forEach { (existingName, existingUri) ->
@@ -323,7 +305,8 @@ class NoteBackupManager(
 
                 // Write/update backup JSON and individual note .txt files into Download/Son Note
                 desiredFiles.forEach { (fileName, payload) ->
-                    writeDownloadsFile(
+                    NoteExporter.writeDownloadsFile(
+                        context = context,
                         fileName = fileName,
                         mimeType = payload.first,
                         bytes = payload.second,
@@ -331,7 +314,6 @@ class NoteBackupManager(
                     )
                 }
 
-                settingsRepository.setLastBackupAt(now)
                 BackupResult.Success(
                     noteCount = notes.size,
                     tagCount = tags.size,
@@ -343,38 +325,12 @@ class NoteBackupManager(
         }
     }
 
-    suspend fun restoreFromDownloadsSonNoteFolder(): RestoreResult = withContext(Dispatchers.IO) {
-        runCatching {
-            val files = queryDownloadsFiles()
-            val backupUri = files[BACKUP_FILE_NAME]
-                ?: return@withContext RestoreResult.Error("No $BACKUP_FILE_NAME found in $DOWNLOADS_DISPLAY_PATH.")
-            restoreFromDocumentUri(backupUri)
-        }.getOrElse { error ->
-            RestoreResult.Error(error.localizedMessage ?: "Restore failed.")
-        }
-    }
-
     suspend fun backupToTreeUri(treeUriString: String): BackupResult = withContext(Dispatchers.IO) {
         backupMutex.withLock {
             runCatching {
                 val treeUri = Uri.parse(treeUriString)
-                val notes = notesRepository.allNotesFlow.first()
-                val tags = notesRepository.allTagsFlow.first()
-                val now = System.currentTimeMillis()
-                val json = serializeBackupJson(
-                    notes = notes,
-                    tags = tags,
-                    exportedAt = now
-                )
-
+                val (notes, tags, now, desiredFiles) = buildBackupFiles()
                 val existingFiles = queryTreeFiles(treeUri)
-                val desiredFiles = LinkedHashMap<String, Pair<String, ByteArray>>()
-                desiredFiles[BACKUP_FILE_NAME] = BACKUP_MIME_TYPE to json.toByteArray(Charsets.UTF_8)
-
-                buildUniqueTextFileNames(notes).forEach { (entry, fileName) ->
-                    val textBytes = NoteExporter.formatAsPlainText(entry).toByteArray(Charsets.UTF_8)
-                    desiredFiles[fileName] = ExportFormat.TEXT.mimeType to textBytes
-                }
 
                 desiredFiles.forEach { (fileName, payload) ->
                     writeTreeFile(
@@ -386,7 +342,6 @@ class NoteBackupManager(
                     )
                 }
 
-                settingsRepository.setLastBackupAt(now)
                 BackupResult.Success(
                     noteCount = notes.size,
                     tagCount = tags.size,
@@ -398,29 +353,38 @@ class NoteBackupManager(
         }
     }
 
-    suspend fun restoreFromChosenFolder(treeUriString: String): RestoreResult = withContext(Dispatchers.IO) {
-        runCatching {
-            val treeUri = Uri.parse(treeUriString)
-            val existingDoc = findFileInTree(treeUri, BACKUP_FILE_NAME)
-                ?: return@withContext RestoreResult.Error("No $BACKUP_FILE_NAME found in this folder.")
-            restoreFromDocumentUri(existingDoc)
-        }.getOrElse { error ->
-            RestoreResult.Error(error.localizedMessage ?: "Restore failed.")
-        }
-    }
+    private data class PreparedBackupPayload(
+        val notes: List<NoteWithItems>,
+        val tags: List<TagEntity>,
+        val timestamp: Long,
+        val files: LinkedHashMap<String, Pair<String, ByteArray>>
+    )
 
-    suspend fun restoreFromDocumentUri(uri: Uri): RestoreResult = withContext(Dispatchers.IO) {
-        backupMutex.withLock {
-            runCatching {
-                val jsonText = context.contentResolver.openInputStream(uri)?.use { input ->
-                    BufferedReader(InputStreamReader(input, Charsets.UTF_8)).readText()
-                } ?: return@withLock RestoreResult.Error("Unable to read selected backup file.")
+    private suspend fun buildBackupFiles(): PreparedBackupPayload {
+        val notes = notesRepository.allNotesFlow.first()
+        val tags = notesRepository.allTagsFlow.first()
+        val now = System.currentTimeMillis()
+        val json = serializeBackupJson(
+            notes = notes,
+            tags = tags,
+            exportedAt = now
+        )
+        val desiredFiles = LinkedHashMap<String, Pair<String, ByteArray>>()
+        desiredFiles[BACKUP_FILE_NAME] = BACKUP_MIME_TYPE to json.toByteArray(Charsets.UTF_8)
 
-                restoreFromJsonString(jsonText)
-            }.getOrElse { error ->
-                RestoreResult.Error(error.localizedMessage ?: "Invalid backup file.")
-            }
+        val usedNames = mutableSetOf<String>()
+        notes.forEach { entry ->
+            val fileName = NoteExporter.assignUniqueFileName(usedNames, entry, ExportFormat.TEXT)
+            val textBytes = NoteExporter.formatAsPlainText(entry).toByteArray(Charsets.UTF_8)
+            desiredFiles[fileName] = ExportFormat.TEXT.mimeType to textBytes
         }
+
+        return PreparedBackupPayload(
+            notes = notes,
+            tags = tags,
+            timestamp = now,
+            files = desiredFiles
+        )
     }
 
     suspend fun restoreFromJsonString(jsonText: String): RestoreResult {
@@ -482,35 +446,10 @@ class NoteBackupManager(
         )
     }
 
-    private fun buildUniqueTextFileNames(notes: List<NoteWithItems>): List<Pair<NoteWithItems, String>> {
-        val used = mutableSetOf<String>()
-        return notes.map { entry ->
-            val suggested = NoteExporter.buildSuggestedFileName(entry, ExportFormat.TEXT)
-            val baseName = suggested.removeSuffix(".txt")
-            var candidate = suggested
-            if (!used.add(candidate.lowercase())) {
-                candidate = "$baseName (${entry.note.id}).txt"
-                var suffix = 2
-                while (!used.add(candidate.lowercase())) {
-                    candidate = "$baseName (${entry.note.id}-$suffix).txt"
-                    suffix++
-                }
-            }
-            entry to candidate
-        }
-    }
-
-    private fun legacyDownloadsDir(): File {
-        val base = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
-        return File(base, DOWNLOADS_FOLDER_NAME).apply {
-            if (!exists()) mkdirs()
-        }
-    }
-
     private fun queryDownloadsFiles(): Map<String, Uri> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             val result = LinkedHashMap<String, Uri>()
-            legacyDownloadsDir().listFiles()?.forEach { file ->
+            NoteExporter.legacyDownloadsDir(context).listFiles()?.forEach { file ->
                 if (file.isFile) {
                     result[file.name] = Uri.fromFile(file)
                 }
@@ -554,53 +493,6 @@ class NoteBackupManager(
         return result
     }
 
-    private fun writeDownloadsFile(
-        fileName: String,
-        mimeType: String,
-        bytes: ByteArray,
-        existingUri: Uri?
-    ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            File(legacyDownloadsDir(), fileName).writeBytes(bytes)
-            return
-        }
-
-        val resolver = context.contentResolver
-        if (existingUri != null) {
-            val updated = runCatching {
-                resolver.openOutputStream(existingUri, "wt")?.use { stream ->
-                    stream.write(bytes)
-                    stream.flush()
-                } ?: error("Null output stream")
-            }.isSuccess
-            if (updated) return
-            runCatching { resolver.delete(existingUri, null, null) }
-        }
-
-        val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/$DOWNLOADS_FOLDER_NAME"
-        val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-            put(MediaStore.Downloads.MIME_TYPE, mimeType)
-            put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
-            put(MediaStore.Downloads.IS_PENDING, 1)
-        }
-        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: error("Could not create $fileName in $DOWNLOADS_DISPLAY_PATH.")
-        try {
-            resolver.openOutputStream(uri, "w")?.use { stream ->
-                stream.write(bytes)
-                stream.flush()
-            } ?: error("Could not open $fileName for writing.")
-            val publishValues = ContentValues().apply {
-                put(MediaStore.Downloads.IS_PENDING, 0)
-            }
-            resolver.update(uri, publishValues, null, null)
-        } catch (t: Throwable) {
-            runCatching { resolver.delete(uri, null, null) }
-            throw t
-        }
-    }
-
     private fun queryTreeFiles(treeUri: Uri): Map<String, Uri> {
         val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
@@ -642,7 +534,8 @@ class NoteBackupManager(
             if (updated) return
         }
 
-        val docUri = findOrCreateFileInTree(
+        val docUri = NoteExporter.findOrCreateFileInTree(
+            context = context,
             treeUri = treeUri,
             fileName = fileName,
             mimeType = mimeType
@@ -652,43 +545,5 @@ class NoteBackupManager(
             stream.write(bytes)
             stream.flush()
         } ?: error("Could not open $fileName for writing.")
-    }
-
-    private fun findFileInTree(treeUri: Uri, fileName: String): Uri? {
-        val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
-        val projection = arrayOf(
-            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME
-        )
-
-        context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
-            val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-            val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-            while (cursor.moveToNext()) {
-                val name = if (nameIdx >= 0) cursor.getString(nameIdx) else null
-                if (name == fileName && idIdx >= 0) {
-                    val docId = cursor.getString(idIdx)
-                    return DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-                }
-            }
-        }
-        return null
-    }
-
-    private fun findOrCreateFileInTree(
-        treeUri: Uri,
-        fileName: String,
-        mimeType: String
-    ): Uri? {
-        findFileInTree(treeUri, fileName)?.let { return it }
-        val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
-        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
-        return DocumentsContract.createDocument(
-            context.contentResolver,
-            parentDocUri,
-            mimeType,
-            fileName
-        )
     }
 }

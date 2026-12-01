@@ -7,7 +7,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -54,30 +53,7 @@ import kotlinx.coroutines.launch
 
 enum class ShareSaveDialogMode {
     SHARE,
-    SAVE,
-    BOTH
-}
-
-@Composable
-fun ExportNoteDialog(
-    noteWithItems: NoteWithItems,
-    noteExporter: NoteExporter,
-    isDark: Boolean,
-    mode: ShareSaveDialogMode = ShareSaveDialogMode.BOTH,
-    backupFolderUri: String? = null,
-    backupFolderName: String = "",
-    onDismiss: () -> Unit
-) {
-    ExportNoteDialog(
-        notes = listOf(noteWithItems),
-        noteExporter = noteExporter,
-        isDark = isDark,
-        mode = mode,
-        backupFolderUri = backupFolderUri,
-        backupFolderName = backupFolderName,
-        onDismiss = onDismiss,
-        onCompleted = onDismiss
-    )
+    SAVE
 }
 
 @Composable
@@ -85,7 +61,7 @@ fun ExportNoteDialog(
     notes: List<NoteWithItems>,
     noteExporter: NoteExporter,
     isDark: Boolean,
-    mode: ShareSaveDialogMode = ShareSaveDialogMode.BOTH,
+    mode: ShareSaveDialogMode = ShareSaveDialogMode.SHARE,
     backupFolderUri: String? = null,
     backupFolderName: String = "",
     onDismiss: () -> Unit,
@@ -175,7 +151,6 @@ fun ExportNoteDialog(
             if (notes.size > 1) "Share ${notes.size} Notes" else "Share Note"
         }
         ShareSaveDialogMode.SAVE -> "Save Note"
-        ShareSaveDialogMode.BOTH -> "Share or Save Note"
     }
 
     val dialogSubtitle = if (notes.size > 1) {
@@ -216,7 +191,6 @@ fun ExportNoteDialog(
                     val optionLabel = when (mode) {
                         ShareSaveDialogMode.SHARE -> "Share as ${format.label}"
                         ShareSaveDialogMode.SAVE -> "Save as ${format.label}"
-                        ShareSaveDialogMode.BOTH -> "Share or save as ${format.label}"
                     }
 
                     Surface(
@@ -281,7 +255,7 @@ fun ExportNoteDialog(
                     }
                 }
 
-                if (mode != ShareSaveDialogMode.SHARE) {
+                if (mode == ShareSaveDialogMode.SAVE) {
                     Text(
                         text = "Storage folder: $storageLabel",
                         style = MaterialTheme.typography.labelSmall,
@@ -292,172 +266,50 @@ fun ExportNoteDialog(
 
                 Spacer(modifier = Modifier.height(2.dp))
 
-                when (mode) {
-                    ShareSaveDialogMode.SHARE -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedButton(
-                                enabled = !isProcessing,
-                                onClick = onDismiss,
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("export_cancel_button")
-                            ) {
-                                Text("Cancel", maxLines = 1, softWrap = false)
-                            }
-
-                            Button(
-                                enabled = !isProcessing,
-                                onClick = performShare,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.secondary,
-                                    contentColor = MaterialTheme.colorScheme.onSecondary
-                                ),
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("export_share_button")
-                            ) {
-                                if (isProcessing) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onSecondary
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Share,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Share", maxLines = 1, softWrap = false)
-                                }
-                            }
-                        }
+                val isShareMode = mode == ShareSaveDialogMode.SHARE
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        enabled = !isProcessing,
+                        onClick = onDismiss,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("export_cancel_button")
+                    ) {
+                        Text("Cancel", maxLines = 1, softWrap = false)
                     }
 
-                    ShareSaveDialogMode.SAVE -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedButton(
-                                enabled = !isProcessing,
-                                onClick = onDismiss,
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("export_cancel_button")
-                            ) {
-                                Text("Cancel", maxLines = 1, softWrap = false)
-                            }
-
-                            Button(
-                                enabled = !isProcessing,
-                                onClick = performSave,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.secondary,
-                                    contentColor = MaterialTheme.colorScheme.onSecondary
-                                ),
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("export_save_file_button")
-                            ) {
-                                if (isProcessing) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onSecondary
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Save,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Save", maxLines = 1, softWrap = false)
-                                }
-                            }
-                        }
-                    }
-
-                    ShareSaveDialogMode.BOTH -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                enabled = !isProcessing,
-                                onClick = onDismiss,
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("export_cancel_button")
-                            ) {
-                                Text("Cancel", maxLines = 1, softWrap = false)
-                            }
-
-                            OutlinedButton(
-                                enabled = !isProcessing,
-                                onClick = performShare,
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("export_share_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Share,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Share", maxLines = 1, softWrap = false)
-                            }
-
-                            Button(
-                                enabled = !isProcessing,
-                                onClick = performSave,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.secondary,
-                                    contentColor = MaterialTheme.colorScheme.onSecondary
-                                ),
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("export_save_file_button")
-                            ) {
-                                if (isProcessing) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onSecondary
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Save,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Save", maxLines = 1, softWrap = false)
-                                }
-                            }
+                    Button(
+                        enabled = !isProcessing,
+                        onClick = if (isShareMode) performShare else performSave,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary
+                        ),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag(if (isShareMode) "export_share_button" else "export_save_file_button")
+                    ) {
+                        if (isProcessing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onSecondary
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (isShareMode) Icons.Outlined.Share else Icons.Outlined.Save,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(if (isShareMode) "Share" else "Save", maxLines = 1, softWrap = false)
                         }
                     }
                 }

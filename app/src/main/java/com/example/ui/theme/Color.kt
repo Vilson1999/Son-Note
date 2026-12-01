@@ -63,7 +63,6 @@ val DarkGridPinnedHalo = Color(0x40FF9E80)
 enum class TagColor(
     val index: Int,
     val label: String,
-    val isLite: Boolean,
     val dotColor: Color,
     val lightBg: Color,
     val lightFg: Color,
@@ -73,7 +72,6 @@ enum class TagColor(
     TERRACOTTA(
         index = 0,
         label = "Terracotta",
-        isLite = false,
         dotColor = Color(0xFFC45D3E),
         lightBg = Color(0xFFFBE7E1),
         lightFg = Color(0xFF7D2E18),
@@ -83,7 +81,6 @@ enum class TagColor(
     TERRACOTTA_LITE(
         index = 10,
         label = "Terracotta Lite",
-        isLite = true,
         dotColor = Color(0xFFE69A83),
         lightBg = Color(0xFFFDF2EE),
         lightFg = Color(0xFF9A4A32),
@@ -93,7 +90,6 @@ enum class TagColor(
     CRIMSON(
         index = 8,
         label = "Crimson",
-        isLite = false,
         dotColor = Color(0xFFC93B3B),
         lightBg = Color(0xFFFCE4E4),
         lightFg = Color(0xFF7E1B1B),
@@ -103,7 +99,6 @@ enum class TagColor(
     CRIMSON_LITE(
         index = 18,
         label = "Crimson Lite",
-        isLite = true,
         dotColor = Color(0xFFEA8686),
         lightBg = Color(0xFFFEF1F1),
         lightFg = Color(0xFF9D3A3A),
@@ -113,7 +108,6 @@ enum class TagColor(
     AMBER(
         index = 3,
         label = "Amber",
-        isLite = false,
         dotColor = Color(0xFFB87A1E),
         lightBg = Color(0xFFF8ECD6),
         lightFg = Color(0xFF694208),
@@ -123,7 +117,6 @@ enum class TagColor(
     AMBER_LITE(
         index = 13,
         label = "Amber Lite",
-        isLite = true,
         dotColor = Color(0xFFE3B56B),
         lightBg = Color(0xFFFCF5E8),
         lightFg = Color(0xFF8A5E1A),
@@ -133,7 +126,6 @@ enum class TagColor(
     SAGE(
         index = 1,
         label = "Sage",
-        isLite = false,
         dotColor = Color(0xFF4B6B56),
         lightBg = Color(0xFFE3EFE7),
         lightFg = Color(0xFF21422C),
@@ -143,7 +135,6 @@ enum class TagColor(
     SAGE_LITE(
         index = 11,
         label = "Sage Lite",
-        isLite = true,
         dotColor = Color(0xFF8BB098),
         lightBg = Color(0xFFEFF7F2),
         lightFg = Color(0xFF385E45),
@@ -153,7 +144,6 @@ enum class TagColor(
     EMERALD(
         index = 9,
         label = "Emerald",
-        isLite = false,
         dotColor = Color(0xFF2E8B57),
         lightBg = Color(0xFFDFF4E8),
         lightFg = Color(0xFF145230),
@@ -163,7 +153,6 @@ enum class TagColor(
     EMERALD_LITE(
         index = 19,
         label = "Emerald Lite",
-        isLite = true,
         dotColor = Color(0xFF7AC79B),
         lightBg = Color(0xFFEEF9F3),
         lightFg = Color(0xFF2A6E47),
@@ -173,7 +162,6 @@ enum class TagColor(
     TEAL(
         index = 5,
         label = "Teal",
-        isLite = false,
         dotColor = Color(0xFF2D7A78),
         lightBg = Color(0xFFDFF1F0),
         lightFg = Color(0xFF134A48),
@@ -183,7 +171,6 @@ enum class TagColor(
     TEAL_LITE(
         index = 15,
         label = "Teal Lite",
-        isLite = true,
         dotColor = Color(0xFF75BDBC),
         lightBg = Color(0xFFEEF8F7),
         lightFg = Color(0xFF276866),
@@ -193,7 +180,6 @@ enum class TagColor(
     COBALT(
         index = 2,
         label = "Cobalt",
-        isLite = false,
         dotColor = Color(0xFF3E689C),
         lightBg = Color(0xFFE2ECF7),
         lightFg = Color(0xFF1B3C66),
@@ -203,7 +189,6 @@ enum class TagColor(
     COBALT_LITE(
         index = 12,
         label = "Cobalt Lite",
-        isLite = true,
         dotColor = Color(0xFF84A8D6),
         lightBg = Color(0xFFEFF5FC),
         lightFg = Color(0xFF355887),
@@ -213,7 +198,6 @@ enum class TagColor(
     PLUM(
         index = 4,
         label = "Plum",
-        isLite = false,
         dotColor = Color(0xFF7C4D8C),
         lightBg = Color(0xFFF0E6F5),
         lightFg = Color(0xFF4B2459),
@@ -223,7 +207,6 @@ enum class TagColor(
     PLUM_LITE(
         index = 14,
         label = "Plum Lite",
-        isLite = true,
         dotColor = Color(0xFFB48BC2),
         lightBg = Color(0xFFF7F1FA),
         lightFg = Color(0xFF6A3D7A),
@@ -233,7 +216,6 @@ enum class TagColor(
     ROSE(
         index = 6,
         label = "Rose",
-        isLite = false,
         dotColor = Color(0xFFB54A6A),
         lightBg = Color(0xFFF8E4EB),
         lightFg = Color(0xFF6B1E36),
@@ -243,7 +225,6 @@ enum class TagColor(
     ROSE_LITE(
         index = 16,
         label = "Rose Lite",
-        isLite = true,
         dotColor = Color(0xFFDF8FA7),
         lightBg = Color(0xFFFCF0F4),
         lightFg = Color(0xFF8D3A54),
@@ -253,7 +234,6 @@ enum class TagColor(
     SLATE(
         index = 7,
         label = "Slate",
-        isLite = false,
         dotColor = Color(0xFF5A6575),
         lightBg = Color(0xFFE8ECF1),
         lightFg = Color(0xFF2E3642),
@@ -263,7 +243,6 @@ enum class TagColor(
     SLATE_LITE(
         index = 17,
         label = "Slate Lite",
-        isLite = true,
         dotColor = Color(0xFF9AA4B2),
         lightBg = Color(0xFFF3F5F8),
         lightFg = Color(0xFF4D5766),

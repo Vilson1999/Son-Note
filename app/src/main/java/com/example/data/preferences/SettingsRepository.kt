@@ -6,7 +6,6 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
-import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -28,13 +27,10 @@ class SettingsRepository(private val context: Context) {
         val HEADING_SIZE = stringPreferencesKey("heading_size")
         val GRID_ROWS = intPreferencesKey("grid_rows")
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
-        val AUTO_SAVE_ON_EXIT = booleanPreferencesKey("auto_save_on_exit")
         val CONFIRM_BEFORE_DELETE = booleanPreferencesKey("confirm_before_delete")
         val STRIKE_THROUGH_COMPLETED = booleanPreferencesKey("strike_through_completed")
         val BACKUP_FOLDER_URI = stringPreferencesKey("backup_folder_uri")
         val BACKUP_FOLDER_NAME = stringPreferencesKey("backup_folder_name")
-        val AUTO_BACKUP_ON_SAVE_EXIT = booleanPreferencesKey("auto_backup_on_save_exit")
-        val LAST_BACKUP_AT = longPreferencesKey("last_backup_at")
         val EXPANDED_FOLDERS = stringSetPreferencesKey("expanded_folders")
     }
 
@@ -56,13 +52,10 @@ class SettingsRepository(private val context: Context) {
             } ?: HeadingSize.EXTRA_LARGE,
             gridRows = (prefs[Keys.GRID_ROWS] ?: DEFAULT_GRID_ROWS).coerceIn(1, 5),
             gridColumns = (prefs[Keys.GRID_COLUMNS] ?: DEFAULT_GRID_COLUMNS).coerceIn(1, 4),
-            autoSaveOnExit = prefs[Keys.AUTO_SAVE_ON_EXIT] ?: true,
             confirmBeforeDelete = prefs[Keys.CONFIRM_BEFORE_DELETE] ?: true,
             strikeThroughCompleted = prefs[Keys.STRIKE_THROUGH_COMPLETED] ?: true,
             backupFolderUri = prefs[Keys.BACKUP_FOLDER_URI],
             backupFolderName = prefs[Keys.BACKUP_FOLDER_NAME] ?: "",
-            autoBackupOnSaveAndExit = prefs[Keys.AUTO_BACKUP_ON_SAVE_EXIT] ?: true,
-            lastBackupAt = prefs[Keys.LAST_BACKUP_AT] ?: 0L,
             expandedFolders = prefs[Keys.EXPANDED_FOLDERS] ?: setOf(
                 SettingFolder.GRID_VIEW.key,
                 SettingFolder.BACKUP_STORAGE.key
@@ -105,10 +98,6 @@ class SettingsRepository(private val context: Context) {
                 prefs[Keys.BACKUP_FOLDER_NAME] = displayName
             }
         }
-    }
-
-    suspend fun setLastBackupAt(timestamp: Long) {
-        context.settingsDataStore.edit { it[Keys.LAST_BACKUP_AT] = timestamp }
     }
 
     suspend fun toggleSettingFolder(folderKey: String) {

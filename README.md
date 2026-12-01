@@ -74,7 +74,7 @@
 
 ### 4. Settings (Folder-Organized)
 All preferences live neatly inside expandable Setting Folders:
-- **Grid View**: Configure grid rows and columns (defaults to **3 rows × 2 columns**).
+- **Grid View**: Configure grid columns and rows (defaults to **2 columns × 4 rows**).
 - **Select Storage**: Choose a custom storage folder for `.txt` files or use the default `Download/Son Note` folder.
 - **App Info Footer**: Displays the app icon, **Son Note**, **Vilson Sonkar**, and current app version at the bottom of Settings.
 

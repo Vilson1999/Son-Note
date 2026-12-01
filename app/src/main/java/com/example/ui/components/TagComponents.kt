@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -24,7 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.AlertDialog
@@ -59,21 +57,13 @@ import com.example.ui.theme.TagColor
 fun ColoredTagChip(
     tag: TagEntity,
     isDark: Boolean,
-    selected: Boolean = false,
     compact: Boolean = false,
     onClick: (() -> Unit)? = null,
-    onRemove: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val palette = TagColor.fromIndex(tag.colorIndex)
     val bgColor = if (isDark) palette.darkBg else palette.lightBg
     val fgColor = if (isDark) palette.darkFg else palette.lightFg
-
-    val border = if (selected) {
-        BorderStroke(1.5.dp, palette.dotColor)
-    } else {
-        BorderStroke(0.8.dp, palette.dotColor.copy(alpha = 0.28f))
-    }
 
     Surface(
         modifier = modifier
@@ -81,7 +71,7 @@ fun ColoredTagChip(
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         shape = RoundedCornerShape(50),
         color = bgColor,
-        border = border
+        border = BorderStroke(0.8.dp, palette.dotColor.copy(alpha = 0.28f))
     ) {
         Row(
             modifier = Modifier.padding(
@@ -108,37 +98,17 @@ fun ColoredTagChip(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            if (selected) {
-                Icon(
-                    imageVector = Icons.Filled.Check,
-                    contentDescription = "Selected",
-                    tint = fgColor,
-                    modifier = Modifier.size(13.dp)
-                )
-            }
-            if (onRemove != null) {
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = "Remove ${tag.name}",
-                    tint = fgColor.copy(alpha = 0.8f),
-                    modifier = Modifier
-                        .size(14.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onRemove)
-                )
-            }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TagPickerDialog(
     title: String,
     allTags: List<TagEntity>,
-    selectedTagIds: Set<Long>?,
+    selectedTagIds: Set<Long>,
     isDark: Boolean,
-    onToggleTag: ((Long) -> Unit)? = null,
+    onToggleTag: (Long) -> Unit,
     onCreateTag: (String, Int) -> Unit,
     onUpdateTagColor: (TagEntity, Int) -> Unit,
     onDeleteTag: (Long) -> Unit,
@@ -147,6 +117,13 @@ fun TagPickerDialog(
     var newTagName by remember { mutableStateOf("") }
     var newTagColorIndex by remember { mutableIntStateOf(0) }
     var editingColorForTagId by remember { mutableStateOf<Long?>(null) }
+    val submitNewTag = {
+        if (newTagName.isNotBlank()) {
+            onCreateTag(newTagName, newTagColorIndex)
+            newTagName = ""
+            newTagColorIndex = (newTagColorIndex + 1) % TagColor.entries.size
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -180,13 +157,7 @@ fun TagPickerDialog(
                     shape = RoundedCornerShape(14.dp),
                     trailingIcon = {
                         IconButton(
-                            onClick = {
-                                if (newTagName.isNotBlank()) {
-                                    onCreateTag(newTagName, newTagColorIndex)
-                                    newTagName = ""
-                                    newTagColorIndex = (newTagColorIndex + 1) % TagColor.entries.size
-                                }
-                            },
+                            onClick = submitNewTag,
                             enabled = newTagName.isNotBlank(),
                             modifier = Modifier.testTag("create_tag_button")
                         ) {
@@ -217,11 +188,7 @@ fun TagPickerDialog(
 
                 if (newTagName.isNotBlank()) {
                     Button(
-                        onClick = {
-                            onCreateTag(newTagName, newTagColorIndex)
-                            newTagName = ""
-                            newTagColorIndex = (newTagColorIndex + 1) % TagColor.entries.size
-                        },
+                        onClick = submitNewTag,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.secondary,
                             contentColor = MaterialTheme.colorScheme.onSecondary
@@ -250,48 +217,30 @@ fun TagPickerDialog(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         items(items = allTags, key = { it.id }) { tag ->
-                            val isSelected = selectedTagIds?.contains(tag.id) == true
+                            val isSelected = tag.id in selectedTagIds
                             val tagPalette = TagColor.fromIndex(tag.colorIndex)
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            if (onToggleTag != null) {
-                                                onToggleTag(tag.id)
-                                            } else {
-                                                editingColorForTagId =
-                                                    if (editingColorForTagId == tag.id) null else tag.id
-                                            }
-                                        }
+                                        .clickable { onToggleTag(tag.id) }
                                         .padding(horizontal = 4.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (onToggleTag != null && selectedTagIds != null) {
-                                        Checkbox(
-                                            checked = isSelected,
-                                            onCheckedChange = { onToggleTag(tag.id) },
-                                            colors = CheckboxDefaults.colors(
-                                                checkedColor = tagPalette.dotColor
-                                            ),
-                                            modifier = Modifier.testTag("tag_checkbox_${tag.id}")
-                                        )
-                                    } else {
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                    }
+                                    Checkbox(
+                                        checked = isSelected,
+                                        onCheckedChange = { onToggleTag(tag.id) },
+                                        colors = CheckboxDefaults.colors(
+                                            checkedColor = tagPalette.dotColor
+                                        ),
+                                        modifier = Modifier.testTag("tag_checkbox_${tag.id}")
+                                    )
 
                                     ColoredTagChip(
                                         tag = tag,
                                         isDark = isDark,
-                                        onClick = {
-                                            if (onToggleTag != null) {
-                                                onToggleTag(tag.id)
-                                            } else {
-                                                editingColorForTagId =
-                                                    if (editingColorForTagId == tag.id) null else tag.id
-                                            }
-                                        },
+                                        onClick = { onToggleTag(tag.id) },
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
 

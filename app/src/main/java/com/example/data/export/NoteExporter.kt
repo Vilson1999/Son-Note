@@ -84,6 +84,137 @@ class NoteExporter(private val context: Context) {
             return "$safeTitle.${format.extension}"
         }
 
+        internal fun assignUniqueFileName(
+            usedNames: MutableSet<String>,
+            entry: NoteWithItems,
+            format: ExportFormat
+        ): String {
+            val suggested = buildSuggestedFileName(entry, format)
+            val baseName = suggested.removeSuffix(".${format.extension}")
+            var candidate = suggested
+            if (!usedNames.add(candidate.lowercase())) {
+                candidate = "$baseName (${entry.note.id}).${format.extension}"
+                var suffix = 2
+                while (!usedNames.add(candidate.lowercase())) {
+                    candidate = "$baseName (${entry.note.id}-$suffix).${format.extension}"
+                    suffix++
+                }
+            }
+            return candidate
+        }
+
+        internal fun legacyDownloadsDir(context: Context): File {
+            val base = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+            return File(base, NoteBackupManager.DOWNLOADS_FOLDER_NAME).apply {
+                if (!exists()) mkdirs()
+            }
+        }
+
+        internal fun writeDownloadsFile(
+            context: Context,
+            fileName: String,
+            mimeType: String,
+            bytes: ByteArray,
+            existingUri: Uri? = null
+        ) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                File(legacyDownloadsDir(context), fileName).writeBytes(bytes)
+                return
+            }
+
+            val resolver = context.contentResolver
+            val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/${NoteBackupManager.DOWNLOADS_FOLDER_NAME}"
+            val targetUri = existingUri ?: run {
+                val selection =
+                    "(${MediaStore.Downloads.RELATIVE_PATH} = ? OR ${MediaStore.Downloads.RELATIVE_PATH} = ?) AND ${MediaStore.Downloads.DISPLAY_NAME} = ?"
+                val selectionArgs = arrayOf("$relativePath/", relativePath, fileName)
+                runCatching {
+                    resolver.query(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        arrayOf(MediaStore.Downloads._ID),
+                        selection,
+                        selectionArgs,
+                        null
+                    )?.use { cursor ->
+                        val idIdx = cursor.getColumnIndex(MediaStore.Downloads._ID)
+                        if (cursor.moveToFirst() && idIdx >= 0) {
+                            ContentUris.withAppendedId(
+                                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                                cursor.getLong(idIdx)
+                            )
+                        } else {
+                            null
+                        }
+                    }
+                }.getOrNull()
+            }
+
+            if (targetUri != null) {
+                val updated = runCatching {
+                    resolver.openOutputStream(targetUri, "wt")?.use { stream ->
+                        stream.write(bytes)
+                        stream.flush()
+                    } ?: error("Null output stream")
+                }.isSuccess
+                if (updated) return
+                runCatching { resolver.delete(targetUri, null, null) }
+            }
+
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                put(MediaStore.Downloads.MIME_TYPE, mimeType)
+                put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: error("Could not create $fileName in ${NoteBackupManager.DOWNLOADS_DISPLAY_PATH}.")
+            try {
+                resolver.openOutputStream(uri, "w")?.use { stream ->
+                    stream.write(bytes)
+                    stream.flush()
+                } ?: error("Could not open $fileName for writing.")
+                val publishValues = ContentValues().apply {
+                    put(MediaStore.Downloads.IS_PENDING, 0)
+                }
+                resolver.update(uri, publishValues, null, null)
+            } catch (t: Throwable) {
+                runCatching { resolver.delete(uri, null, null) }
+                throw t
+            }
+        }
+
+        internal fun findOrCreateFileInTree(
+            context: Context,
+            treeUri: Uri,
+            fileName: String,
+            mimeType: String
+        ): Uri? {
+            val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
+            val projection = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME
+            )
+            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                while (cursor.moveToNext()) {
+                    val name = if (nameIdx >= 0) cursor.getString(nameIdx) else null
+                    if (name == fileName && idIdx >= 0) {
+                        val docId = cursor.getString(idIdx)
+                        return DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                    }
+                }
+            }
+            val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+            return DocumentsContract.createDocument(
+                context.contentResolver,
+                parentDocUri,
+                mimeType,
+                fileName
+            )
+        }
+
         fun formatAsPlainText(noteWithItems: NoteWithItems): String {
             val note = noteWithItems.note
             val title = note.title.trim().ifEmpty { "Untitled" }
@@ -639,6 +770,7 @@ class NoteExporter(private val context: Context) {
             if (!backupFolderUri.isNullOrBlank()) {
                 val treeUri = Uri.parse(backupFolderUri)
                 val docUri = findOrCreateFileInTree(
+                    context = context,
                     treeUri = treeUri,
                     fileName = fileName,
                     mimeType = format.mimeType
@@ -649,7 +781,8 @@ class NoteExporter(private val context: Context) {
                 } ?: error("Unable to write $fileName.")
                 backupFolderName.ifBlank { "Selected Folder" }
             } else {
-                saveBytesToDownloadsFolder(
+                writeDownloadsFile(
+                    context = context,
                     fileName = fileName,
                     mimeType = format.mimeType,
                     bytes = bytes
@@ -658,122 +791,6 @@ class NoteExporter(private val context: Context) {
             }
         }
     }
-
-    private fun saveBytesToDownloadsFolder(
-        fileName: String,
-        mimeType: String,
-        bytes: ByteArray
-    ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            val dir = File(
-                context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir,
-                NoteBackupManager.DOWNLOADS_FOLDER_NAME
-            )
-            if (!dir.exists()) dir.mkdirs()
-            File(dir, fileName).writeBytes(bytes)
-            return
-        }
-
-        val resolver = context.contentResolver
-        val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/${NoteBackupManager.DOWNLOADS_FOLDER_NAME}"
-        val selection =
-            "(${MediaStore.Downloads.RELATIVE_PATH} = ? OR ${MediaStore.Downloads.RELATIVE_PATH} = ?) AND ${MediaStore.Downloads.DISPLAY_NAME} = ?"
-        val selectionArgs = arrayOf("$relativePath/", relativePath, fileName)
-
-        val existingUri = runCatching {
-            resolver.query(
-                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                arrayOf(MediaStore.Downloads._ID),
-                selection,
-                selectionArgs,
-                null
-            )?.use { cursor ->
-                val idIdx = cursor.getColumnIndex(MediaStore.Downloads._ID)
-                if (cursor.moveToFirst() && idIdx >= 0) {
-                    ContentUris.withAppendedId(
-                        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                        cursor.getLong(idIdx)
-                    )
-                } else {
-                    null
-                }
-            }
-        }.getOrNull()
-
-        if (existingUri != null) {
-            val updated = runCatching {
-                resolver.openOutputStream(existingUri, "wt")?.use { stream ->
-                    stream.write(bytes)
-                    stream.flush()
-                } ?: error("Null output stream")
-            }.isSuccess
-            if (updated) return
-            runCatching { resolver.delete(existingUri, null, null) }
-        }
-
-        val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-            put(MediaStore.Downloads.MIME_TYPE, mimeType)
-            put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
-            put(MediaStore.Downloads.IS_PENDING, 1)
-        }
-        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: error("Could not create $fileName in ${NoteBackupManager.DOWNLOADS_DISPLAY_PATH}.")
-        try {
-            resolver.openOutputStream(uri, "w")?.use { stream ->
-                stream.write(bytes)
-                stream.flush()
-            } ?: error("Could not open $fileName for writing.")
-            val publishValues = ContentValues().apply {
-                put(MediaStore.Downloads.IS_PENDING, 0)
-            }
-            resolver.update(uri, publishValues, null, null)
-        } catch (t: Throwable) {
-            runCatching { resolver.delete(uri, null, null) }
-            throw t
-        }
-    }
-
-    private fun findOrCreateFileInTree(
-        treeUri: Uri,
-        fileName: String,
-        mimeType: String
-    ): Uri? {
-        val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
-        val projection = arrayOf(
-            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME
-        )
-        context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
-            val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-            val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-            while (cursor.moveToNext()) {
-                val name = if (nameIdx >= 0) cursor.getString(nameIdx) else null
-                if (name == fileName && idIdx >= 0) {
-                    val docId = cursor.getString(idIdx)
-                    return DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-                }
-            }
-        }
-        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
-        return DocumentsContract.createDocument(
-            context.contentResolver,
-            parentDocUri,
-            mimeType,
-            fileName
-        )
-    }
-
-    suspend fun createShareIntent(
-        noteWithItems: NoteWithItems,
-        format: ExportFormat,
-        isDark: Boolean
-    ): Result<Intent> = createBatchShareIntent(
-        notes = listOf(noteWithItems),
-        format = format,
-        isDark = isDark
-    )
 
     suspend fun createBatchShareIntent(
         notes: List<NoteWithItems>,
@@ -797,17 +814,7 @@ class NoteExporter(private val context: Context) {
             val uris = ArrayList<Uri>(notes.size)
             val usedNames = mutableSetOf<String>()
             notes.forEach { entry ->
-                val suggested = buildSuggestedFileName(entry, format)
-                val baseName = suggested.removeSuffix(".${format.extension}")
-                var candidate = suggested
-                if (!usedNames.add(candidate.lowercase())) {
-                    candidate = "$baseName (${entry.note.id}).${format.extension}"
-                    var suffix = 2
-                    while (!usedNames.add(candidate.lowercase())) {
-                        candidate = "$baseName (${entry.note.id}-$suffix).${format.extension}"
-                        suffix++
-                    }
-                }
+                val candidate = assignUniqueFileName(usedNames, entry, format)
                 val bytes = when (format) {
                     ExportFormat.PDF -> renderPdfBytes(entry)
                     ExportFormat.IMAGE -> renderImageBytes(entry, isDark = isDark)

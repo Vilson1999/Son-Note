@@ -8,11 +8,13 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -49,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -56,8 +59,10 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.ChecklistItemEntity
@@ -187,7 +192,7 @@ fun NoteCard(
         if (isGrid) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .fillMaxSize()
                     .padding(horizontal = horizontalPad, vertical = verticalPad)
             ) {
                 // Heading row with Pin and 3-dot menu in Grid View
@@ -235,42 +240,191 @@ fun NoteCard(
                     )
                 }
 
-                // Content preview ONLY shown in Grid View (List View shows heading only)
+                // Content preview dynamically sized to fit strictly inside the Grid box
                 Spacer(modifier = Modifier.height(if (isCompactGrid) 4.dp else 6.dp))
-                val maxPreviewLines = if (settings.gridRows <= 2) 5 else 3
-                if (note.type == NoteType.TEXT) {
-                    if (note.body.isNotBlank()) {
-                        Text(
-                            text = note.body.trim(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = maxPreviewLines,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                } else if (settings.showChecklistPreview) {
-                    val sorted = noteWithItems.sortedItems
-                    val visibleItems = sorted.take(maxPreviewLines)
-                    if (visibleItems.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            visibleItems.forEach { item ->
-                                ChecklistPreviewRow(
-                                    item = item,
-                                    strikeThrough = settings.strikeThroughCompleted
-                                )
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    val density = LocalDensity.current
+                    val textMeasurer = rememberTextMeasurer()
+                    val bodyStyle = MaterialTheme.typography.bodySmall
+                    val labelStyle = MaterialTheme.typography.labelSmall
+                    val availableWidthPx = constraints.maxWidth
+                    val availableHeightPx = constraints.maxHeight
+
+                    if (availableWidthPx > 0 && availableHeightPx > 0) {
+                        val oneLineH = remember(bodyStyle, density) {
+                            textMeasurer.measure("Ag", style = bodyStyle).size.height.coerceAtLeast(1)
+                        }
+                        val twoLineStride = remember(bodyStyle, density, oneLineH) {
+                            val twoH = textMeasurer.measure("Ag\nAg", style = bodyStyle).size.height
+                            (twoH - oneLineH).coerceAtLeast(oneLineH)
+                        }
+
+                        if (note.type == NoteType.TEXT) {
+                            val trimmedBody = remember(note.body) { note.body.trim() }
+                            if (trimmedBody.isNotEmpty()) {
+                                val fittingLines = remember(
+                                    trimmedBody,
+                                    bodyStyle,
+                                    availableWidthPx,
+                                    availableHeightPx,
+                                    oneLineH,
+                                    twoLineStride
+                                ) {
+                                    var lines = if (availableHeightPx < oneLineH) {
+                                        0
+                                    } else {
+                                        1 + (availableHeightPx - oneLineH) / twoLineStride
+                                    }
+                                    while (lines > 0) {
+                                        val measured = textMeasurer.measure(
+                                            text = trimmedBody,
+                                            style = bodyStyle,
+                                            overflow = TextOverflow.Ellipsis,
+                                            maxLines = lines,
+                                            constraints = Constraints(maxWidth = availableWidthPx)
+                                        )
+                                        if (measured.size.height <= availableHeightPx) break
+                                        lines--
+                                    }
+                                    lines
+                                }
+                                if (fittingLines > 0) {
+                                    Text(
+                                        text = trimmedBody,
+                                        style = bodyStyle,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = fittingLines,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
                             }
-                            if (sorted.size > maxPreviewLines) {
-                                Text(
-                                    text = "+${sorted.size - maxPreviewLines} more",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                                    modifier = Modifier.padding(start = 2.dp)
-                                )
+                        } else if (settings.showChecklistPreview) {
+                            val sorted = noteWithItems.sortedItems
+                            if (sorted.isNotEmpty()) {
+                                val checkboxPx = with(density) { 15.dp.roundToPx() }
+                                val rowSpacingPx = with(density) { 2.dp.roundToPx() }
+                                val horizontalChromePx = with(density) { (2.dp + 15.dp + 6.dp + 2.dp).roundToPx() }
+                                val itemTextWidthPx = (availableWidthPx - horizontalChromePx).coerceAtLeast(1)
+                                val moreLabelHeightPx = remember(labelStyle, density) {
+                                    textMeasurer.measure("+9 more", style = labelStyle).size.height.coerceAtLeast(1)
+                                }
+
+                                val fitResult = remember(
+                                    sorted,
+                                    bodyStyle,
+                                    itemTextWidthPx,
+                                    availableHeightPx,
+                                    oneLineH,
+                                    twoLineStride,
+                                    checkboxPx,
+                                    rowSpacingPx,
+                                    moreLabelHeightPx
+                                ) {
+                                    data class FittedItem(
+                                        val item: ChecklistItemEntity,
+                                        val maxLines: Int,
+                                        val rowHeightPx: Int
+                                    )
+
+                                    val chosen = mutableListOf<FittedItem>()
+                                    var usedPx = 0
+
+                                    for (entry in sorted) {
+                                        val gapAbove = if (chosen.isEmpty()) 0 else rowSpacingPx
+                                        val remPx = availableHeightPx - usedPx - gapAbove
+                                        if (remPx < maxOf(checkboxPx, oneLineH)) break
+
+                                        val fullLayout = textMeasurer.measure(
+                                            text = entry.text,
+                                            style = bodyStyle,
+                                            constraints = Constraints(maxWidth = itemTextWidthPx)
+                                        )
+                                        var maxLinesForRem = 1 + (remPx - oneLineH) / twoLineStride
+                                        maxLinesForRem = maxLinesForRem.coerceIn(1, fullLayout.lineCount.coerceAtLeast(1))
+
+                                        var chosenHeightPx = 0
+                                        while (maxLinesForRem > 0) {
+                                            val clamped = textMeasurer.measure(
+                                                text = entry.text,
+                                                style = bodyStyle,
+                                                overflow = TextOverflow.Ellipsis,
+                                                maxLines = maxLinesForRem,
+                                                constraints = Constraints(maxWidth = itemTextWidthPx)
+                                            )
+                                            val h = maxOf(checkboxPx, clamped.size.height)
+                                            if (h <= remPx) {
+                                                chosenHeightPx = h
+                                                break
+                                            }
+                                            maxLinesForRem--
+                                        }
+
+                                        if (maxLinesForRem <= 0) break
+
+                                        chosen.add(
+                                            FittedItem(
+                                                item = entry,
+                                                maxLines = maxLinesForRem,
+                                                rowHeightPx = chosenHeightPx
+                                            )
+                                        )
+                                        usedPx += gapAbove + chosenHeightPx
+                                    }
+
+                                    // Reserve space for "+N more" whenever any checklist items couldn't be shown
+                                    while (chosen.size in 2 until sorted.size &&
+                                        usedPx + rowSpacingPx + moreLabelHeightPx > availableHeightPx
+                                    ) {
+                                        val removed = chosen.removeAt(chosen.lastIndex)
+                                        usedPx -= removed.rowHeightPx + rowSpacingPx
+                                    }
+
+                                    val hiddenCount = (sorted.size - chosen.size).coerceAtLeast(0)
+                                    val showMoreLabel = hiddenCount > 0 &&
+                                        (chosen.isEmpty() && availableHeightPx >= moreLabelHeightPx ||
+                                            chosen.isNotEmpty() && usedPx + rowSpacingPx + moreLabelHeightPx <= availableHeightPx)
+
+                                    Triple(chosen.map { it.item to it.maxLines }, hiddenCount, showMoreLabel)
+                                }
+
+                                val visiblePairs = fitResult.first
+                                val hiddenCount = fitResult.second
+                                val showMoreLabel = fitResult.third
+
+                                if (visiblePairs.isNotEmpty() || showMoreLabel) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        visiblePairs.forEach { (item, itemMaxLines) ->
+                                            ChecklistPreviewRow(
+                                                item = item,
+                                                strikeThrough = settings.strikeThroughCompleted,
+                                                maxLines = itemMaxLines
+                                            )
+                                        }
+                                        if (showMoreLabel) {
+                                            Text(
+                                                text = "+$hiddenCount more",
+                                                style = labelStyle,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(start = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
-                Spacer(modifier = Modifier.weight(1f))
+                Spacer(modifier = Modifier.height(if (isCompactGrid) 4.dp else 6.dp))
 
                 NoteCardFooter(
                     updatedAt = note.updatedAt,
@@ -587,29 +741,61 @@ private fun NoteCardFooter(
             val maxTagsToShow = if (isGrid) 1 else 3
             val visibleTags = noteTags.take(maxTagsToShow)
             Spacer(modifier = Modifier.width(if (isCompactGrid) 4.dp else 8.dp))
-            FlowRow(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                visibleTags.forEach { tag ->
-                    ColoredTagChip(
-                        tag = tag,
-                        isDark = isDark,
-                        compact = true
-                    )
-                }
-                if (noteTags.size > maxTagsToShow) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surfaceVariant
-                    ) {
-                        Text(
-                            text = "+${noteTags.size - maxTagsToShow}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+            if (isGrid) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    visibleTags.forEach { tag ->
+                        ColoredTagChip(
+                            tag = tag,
+                            isDark = isDark,
+                            compact = true,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                    }
+                    if (noteTags.size > maxTagsToShow) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Text(
+                                text = "+${noteTags.size - maxTagsToShow}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+            } else {
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    visibleTags.forEach { tag ->
+                        ColoredTagChip(
+                            tag = tag,
+                            isDark = isDark,
+                            compact = true
+                        )
+                    }
+                    if (noteTags.size > maxTagsToShow) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Text(
+                                text = "+${noteTags.size - maxTagsToShow}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -620,17 +806,19 @@ private fun NoteCardFooter(
 @Composable
 private fun ChecklistPreviewRow(
     item: ChecklistItemEntity,
-    strikeThrough: Boolean
+    strikeThrough: Boolean,
+    maxLines: Int = 1
 ) {
     // Non-clickable preview row so tapping anywhere on the card opens the note
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 0.dp, horizontal = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = if (maxLines > 1) Alignment.Top else Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
+                .padding(top = if (maxLines > 1) 1.dp else 0.dp)
                 .size(15.dp)
                 .clip(RoundedCornerShape(4.dp))
                 .background(
@@ -675,8 +863,9 @@ private fun ChecklistPreviewRow(
             } else {
                 MaterialTheme.colorScheme.onSurface
             },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
     }
 }
