@@ -1,4 +1,4 @@
-name: Build and Release APKs
+name: Release Separate APKs
 
 on:
   push:
@@ -19,17 +19,17 @@ permissions:
   contents: write
 
 concurrency:
-  group: build-release-${{ github.ref }}
+  group: release-apk-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  build:
+  build_and_release:
     runs-on: ubuntu-latest
     permissions:
       contents: write
 
     steps:
-      - name: Checkout repository
+      - name: Checkout code
         uses: actions/checkout@v4
 
       - name: Set up JDK 21
@@ -38,12 +38,12 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Setup Gradle
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
 
-      - name: Extract App Version & Release Tag
+      - name: Resolve Version and Release Tag
         id: meta
         run: |
           VERSION=$(grep 'versionName' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
@@ -60,10 +60,8 @@ jobs:
             TAG="v${VERSION}"
           fi
           echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "Resolved version=${VERSION}, tag=${TAG}"
 
-      - name: Prepare Signing Keystore
-        id: sign
+      - name: Prepare Release Keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -74,9 +72,7 @@ jobs:
             echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
             echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
-            echo "SIGNING_MODE=persistent" >> "$GITHUB_ENV"
           else
-            echo "::warning::Signing secrets not configured. Using an ephemeral signing key; set KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD repository secrets for a consistent developer certificate."
             keytool -genkeypair -noprompt -v \
               -keystore "$KEYSTORE_FILE" \
               -storepass androidrelease \
@@ -86,17 +82,16 @@ jobs:
               -dname "CN=Vilson Sonkar, O=Son Note, C=IN"
             echo "STORE_PASSWORD=androidrelease" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=androidrelease" >> "$GITHUB_ENV"
-            echo "SIGNING_MODE=ephemeral" >> "$GITHUB_ENV"
           fi
           echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
 
-      - name: Build Separate Compressed Release APKs (ARM, ARM64, Universal)
+      - name: Build Separate Compressed APKs (arm, arm64, universal)
         run: |
-          gradle assembleRelease -PenableAbiSplits=true \
+          gradle assembleRelease -PenableAbiSplits=true --no-daemon \
             -Dorg.gradle.jvmargs="-Xmx4g -Djava.awt.headless=true"
 
-      - name: Rename, Sign & Verify Separate APKs
-        id: verify
+      - name: Prepare, Sign & Verify Separate APKs
+        id: package
         run: |
           rm -rf dist
           mkdir -p dist
@@ -104,20 +99,17 @@ jobs:
           APP_NAME="SonNote"
           APK_DIR="app/build/outputs/apk/release"
 
-          echo "Built APK outputs:"
-          ls -lh "$APK_DIR"
-
           ARM_APK=$(find "$APK_DIR" -maxdepth 2 -name "*armeabi-v7a*.apk" | head -n 1)
           ARM64_APK=$(find "$APK_DIR" -maxdepth 2 -name "*arm64-v8a*.apk" | head -n 1)
           UNIV_APK=$(find "$APK_DIR" -maxdepth 2 -name "*universal*.apk" | head -n 1)
 
-          [ -n "$ARM_APK" ] && cp "$ARM_APK" "dist/${APP_NAME}-${VERSION}-Arm.apk"
-          [ -n "$ARM64_APK" ] && cp "$ARM64_APK" "dist/${APP_NAME}-${VERSION}-Arm64.apk"
+          [ -n "$ARM_APK" ] && cp "$ARM_APK" "dist/${APP_NAME}-${VERSION}-arm.apk"
+          [ -n "$ARM64_APK" ] && cp "$ARM64_APK" "dist/${APP_NAME}-${VERSION}-arm64.apk"
           [ -n "$UNIV_APK" ] && cp "$UNIV_APK" "dist/${APP_NAME}-${VERSION}-universal.apk"
 
-          for arch in Arm Arm64 universal; do
+          for arch in arm arm64 universal; do
             if [ ! -s "dist/${APP_NAME}-${VERSION}-${arch}.apk" ]; then
-              echo "ERROR: Expected APK dist/${APP_NAME}-${VERSION}-${arch}.apk was not produced!"
+              echo "ERROR: Missing APK dist/${APP_NAME}-${VERSION}-${arch}.apk"
               exit 1
             fi
           done
@@ -130,7 +122,6 @@ jobs:
 
           CERT_SHA256=""
           for apk in dist/*.apk; do
-            echo "Signing & verifying $apk for Play Protect..."
             "$ZIPALIGN" -f -p 4 "$apk" "${apk}.aligned"
             mv "${apk}.aligned" "$apk"
             "$APKSIGNER" sign \
@@ -146,11 +137,11 @@ jobs:
             "$ZIPALIGN" -c -v 4 "$apk" >/dev/null
             "$APKSIGNER" verify --verbose --print-certs "$apk"
             if "$AAPT2" dump badging "$apk" | grep -qE "application-debuggable|testOnly"; then
-              echo "ERROR: Release APK $apk contains debuggable or testOnly flags!"
+              echo "ERROR: $apk has debuggable or testOnly flags!"
               exit 1
             fi
             if "$AAPT2" dump permissions "$apk" | grep -qE "INTERNET|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|REQUEST_INSTALL_PACKAGES|SYSTEM_ALERT_WINDOW|QUERY_ALL_PACKAGES"; then
-              echo "ERROR: Release APK $apk contains restricted permissions!"
+              echo "ERROR: $apk contains restricted permissions!"
               exit 1
             fi
             if [ -z "$CERT_SHA256" ]; then
@@ -160,49 +151,39 @@ jobs:
 
           rm -f dist/*.idsig
           echo "cert_sha256=${CERT_SHA256:-unknown}" >> "$GITHUB_OUTPUT"
-          sha256sum dist/*.apk
           ls -lh dist
 
-      - name: Create or Update GitHub Release & Upload Separate APKs
+      - name: Publish GitHub Release with Separate APKs Only
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ steps.meta.outputs.release_tag }}"
           VERSION="${{ steps.meta.outputs.version }}"
-          SHA256="${{ steps.verify.outputs.cert_sha256 }}"
+          SHA256="${{ steps.package.outputs.cert_sha256 }}"
 
-          ARM_FILE="dist/SonNote-${VERSION}-Arm.apk"
-          ARM64_FILE="dist/SonNote-${VERSION}-Arm64.apk"
+          ARM_FILE="dist/SonNote-${VERSION}-arm.apk"
+          ARM64_FILE="dist/SonNote-${VERSION}-arm64.apk"
           UNIV_FILE="dist/SonNote-${VERSION}-universal.apk"
-
-          for f in "$ARM_FILE" "$ARM64_FILE" "$UNIV_FILE"; do
-            if [ ! -s "$f" ]; then
-              echo "ERROR: Missing APK file for release upload: $f"
-              exit 1
-            fi
-          done
 
           sed 's/^          //' > /tmp/release_notes.md <<EOF
           ### Son Note ${VERSION} Release APKs
-          - **ARM (32-bit)**: \`SonNote-${VERSION}-Arm.apk\`
-          - **ARM64 (64-bit, Recommended)**: \`SonNote-${VERSION}-Arm64.apk\`
+          - **ARM (32-bit)**: \`SonNote-${VERSION}-arm.apk\`
+          - **ARM64 (64-bit, Recommended)**: \`SonNote-${VERSION}-arm64.apk\`
           - **Universal**: \`SonNote-${VERSION}-universal.apk\`
 
-          ### Google Play Protect & Signature Verification
+          ### Verification
           - **Signing Certificate SHA-256**: \`${SHA256}\`
-          - **APK Signatures**: Verified APK Signature Schemes v1, v2, and v3 (\`apksigner\` & \`zipalign\` passed)
-          - **Permissions**: 100% offline with zero network or broad storage permissions verified via \`aapt2\`
+          - **APK Signatures**: v1, v2, and v3 verified
+          - **Offline Privacy**: Zero internet or broad storage permissions
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists — uploading separate APKs with --clobber..."
             gh release upload "$TAG" "$ARM_FILE" "$ARM64_FILE" "$UNIV_FILE" --clobber
             gh release edit "$TAG" \
               --title "Son Note ${VERSION}" \
               --notes-file /tmp/release_notes.md \
               --latest
           else
-            echo "Creating release $TAG and uploading separate APKs..."
             gh release create "$TAG" "$ARM_FILE" "$ARM64_FILE" "$UNIV_FILE" \
               --target "${{ github.sha }}" \
               --title "Son Note ${VERSION}" \
@@ -210,12 +191,12 @@ jobs:
               --latest
           fi
 
-          echo "Verifying uploaded release assets on $TAG:"
           ASSETS=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+          echo "Release assets on $TAG:"
           echo "$ASSETS"
-          for expected in "SonNote-${VERSION}-Arm.apk" "SonNote-${VERSION}-Arm64.apk" "SonNote-${VERSION}-universal.apk"; do
+          for expected in "SonNote-${VERSION}-arm.apk" "SonNote-${VERSION}-arm64.apk" "SonNote-${VERSION}-universal.apk"; do
             if ! echo "$ASSETS" | grep -qx "$expected"; then
-              echo "ERROR: Asset $expected did not appear on release $TAG!"
+              echo "ERROR: Missing release asset $expected"
               exit 1
             fi
           done

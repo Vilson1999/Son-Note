@@ -96,10 +96,13 @@ android {
         "META-INF/LGPL2.1",
         "META-INF/DEPENDENCIES",
         "META-INF/README*",
+        "META-INF/CHANGES",
         "META-INF/INDEX.LIST",
+        "META-INF/*.txt",
         "DebugProbesKt.bin",
         "kotlin-tooling-metadata.json",
-        "kotlin/**/*.kotlin_builtins"
+        "kotlin/**/*.kotlin_builtins",
+        "**/*.kotlin_metadata"
       )
     }
   }
