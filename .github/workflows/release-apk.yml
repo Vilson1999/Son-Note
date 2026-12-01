@@ -19,7 +19,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-apk-${{ github.ref }}
+  group: release-apk-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
@@ -178,11 +178,22 @@ jobs:
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$ARM_FILE" "$ARM64_FILE" "$UNIV_FILE" --clobber
+            echo "Release $TAG exists — cleaning old APK assets before upload..."
+            EXISTING_ASSETS=$(gh release view "$TAG" --json assets --jq '.assets[] | "\(.id) \(.name)"')
+            if [ -n "$EXISTING_ASSETS" ]; then
+              while IFS=' ' read -r asset_id asset_name; do
+                [ -z "$asset_id" ] && continue
+                echo "Deleting existing asset: $asset_name ($asset_id)"
+                gh api -X DELETE "repos/${{ github.repository }}/releases/assets/${asset_id}" || true
+              done <<< "$EXISTING_ASSETS"
+              sleep 2
+            fi
+
             gh release edit "$TAG" \
               --title "Son Note ${VERSION}" \
               --notes-file /tmp/release_notes.md \
               --latest
+            gh release upload "$TAG" "$ARM_FILE" "$ARM64_FILE" "$UNIV_FILE" --clobber
           else
             gh release create "$TAG" "$ARM_FILE" "$ARM64_FILE" "$UNIV_FILE" \
               --target "${{ github.sha }}" \
