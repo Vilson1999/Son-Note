@@ -8,14 +8,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.backup.BackupResult
 import com.example.data.backup.NoteBackupManager
-import com.example.data.local.NoteType
 import com.example.data.preferences.AppSettings
-import com.example.data.preferences.HeadingSize
 import com.example.data.preferences.SettingsRepository
-import com.example.data.preferences.SortOrder
-import com.example.data.preferences.ThemeMode
-import com.example.data.preferences.ViewMode
-import com.example.data.repository.NotesRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -25,16 +19,12 @@ import kotlinx.coroutines.launch
 
 data class SettingsUiState(
     val settings: AppSettings = AppSettings(),
-    val textNotesCount: Int = 0,
-    val checklistNotesCount: Int = 0,
-    val tagsCount: Int = 0,
     val isBackupBusy: Boolean = false,
     val backupMessage: String? = null
 )
 
 class SettingsViewModel(
     private val settingsRepository: SettingsRepository,
-    notesRepository: NotesRepository,
     private val backupManager: NoteBackupManager
 ) : ViewModel() {
 
@@ -43,16 +33,11 @@ class SettingsViewModel(
 
     val uiState: StateFlow<SettingsUiState> = combine(
         settingsRepository.settingsFlow,
-        notesRepository.allNotesFlow,
-        notesRepository.allTagsFlow,
         isBackupBusy,
         backupMessage
-    ) { settings, notes, tags, busy, message ->
+    ) { settings, busy, message ->
         SettingsUiState(
             settings = settings,
-            textNotesCount = notes.count { it.note.type == NoteType.TEXT },
-            checklistNotesCount = notes.count { it.note.type == NoteType.CHECKLIST },
-            tagsCount = tags.size,
             isBackupBusy = busy,
             backupMessage = message
         )
@@ -66,52 +51,12 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.toggleSettingFolder(folderKey) }
     }
 
-    fun setThemeMode(mode: ThemeMode) {
-        viewModelScope.launch { settingsRepository.setThemeMode(mode) }
-    }
-
-    fun setDynamicColor(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.setDynamicColor(enabled) }
-    }
-
-    fun setShowPaperTints(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.setShowPaperTints(enabled) }
-    }
-
-    fun setShowTagsOnCards(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.setShowTagsOnCards(enabled) }
-    }
-
-    fun setViewMode(mode: ViewMode) {
-        viewModelScope.launch { settingsRepository.setViewMode(mode) }
-    }
-
-    fun setSortOrder(order: SortOrder) {
-        viewModelScope.launch { settingsRepository.setSortOrder(order) }
-    }
-
-    fun setShowChecklistPreview(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.setShowChecklistPreview(enabled) }
-    }
-
-    fun setHeadingSize(size: HeadingSize) {
-        viewModelScope.launch { settingsRepository.setHeadingSize(size) }
-    }
-
     fun setGridRows(rows: Int) {
         viewModelScope.launch { settingsRepository.setGridRows(rows) }
     }
 
     fun setGridColumns(columns: Int) {
         viewModelScope.launch { settingsRepository.setGridColumns(columns) }
-    }
-
-    fun setConfirmBeforeDelete(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.setConfirmBeforeDelete(enabled) }
-    }
-
-    fun setStrikeThroughCompleted(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.setStrikeThroughCompleted(enabled) }
     }
 
     fun onBackupFolderSelected(context: Context, uri: Uri) {
@@ -160,12 +105,11 @@ class SettingsViewModel(
 
     class Factory(
         private val settingsRepository: SettingsRepository,
-        private val notesRepository: NotesRepository,
         private val backupManager: NoteBackupManager
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return SettingsViewModel(settingsRepository, notesRepository, backupManager) as T
+            return SettingsViewModel(settingsRepository, backupManager) as T
         }
     }
 }

@@ -1,6 +1,5 @@
 package com.example.ui.settings
 
-import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -10,25 +9,29 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ExpandMore
@@ -46,7 +49,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -56,13 +58,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.backup.NoteBackupManager
 import com.example.data.preferences.AVAILABLE_GRID_COLUMNS
@@ -70,6 +77,7 @@ import com.example.data.preferences.AVAILABLE_GRID_ROWS
 import com.example.data.preferences.DEFAULT_GRID_COLUMNS
 import com.example.data.preferences.DEFAULT_GRID_ROWS
 import com.example.data.preferences.SettingFolder
+import com.example.ui.theme.NewsreaderFontFamily
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -119,50 +127,30 @@ fun SettingsScreen(
             )
         }
     ) { innerPadding ->
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .navigationBarsPadding()
         ) {
-            LazyColumn(
+            val minBodyHeight = maxHeight
+            val scrollState = rememberScrollState()
+
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 720.dp)
-                    .align(Alignment.TopCenter),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .verticalScroll(scrollState),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Folder 1: Appearance
-                item(key = SettingFolder.APPEARANCE.key) {
-                    SettingFolderCard(
-                        title = "Appearance",
-                        subtitle = "Paper Tints: ${if (settings.showPaperTints) "On" else "Off"}",
-                        expanded = SettingFolder.APPEARANCE.key in settings.expandedFolders,
-                        onToggle = { viewModel.toggleFolder(SettingFolder.APPEARANCE.key) },
-                        testTag = "folder_appearance"
-                    ) {
-                        SettingToggleRow(
-                            title = "Paper Card Tints",
-                            subtitle = "Subtle warm paper accents on note cards and editor",
-                            checked = settings.showPaperTints,
-                            onCheckedChange = viewModel::setShowPaperTints
-                        )
-
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            SettingToggleRow(
-                                title = "Material You Dynamic Color",
-                                subtitle = "Adapt app colors to your device wallpaper",
-                                checked = settings.dynamicColor,
-                                onCheckedChange = viewModel::setDynamicColor
-                            )
-                        }
-                    }
-                }
-
-                // Folder 2: Grid View Layout
-                item(key = SettingFolder.GRID_VIEW.key) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 720.dp)
+                        .fillMaxWidth()
+                        .heightIn(min = minBodyHeight)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    // Folder 1: Grid View Layout
                     SettingFolderCard(
                         title = "Grid View",
                         subtitle = "${settings.gridRows} rows × ${settings.gridColumns} columns",
@@ -190,10 +178,8 @@ fun SettingsScreen(
                             tagPrefix = "grid_columns"
                         )
                     }
-                }
 
-                // Folder 3: Select Storage (where text files are saved)
-                item(key = SettingFolder.BACKUP_STORAGE.key) {
+                    // Folder 2: Select Storage (where text files are saved)
                     val isCustomFolder = !settings.backupFolderUri.isNullOrBlank()
                     val activeLocation = settings.backupFolderName
                         .ifBlank { NoteBackupManager.DOWNLOADS_DISPLAY_PATH }
@@ -296,29 +282,73 @@ fun SettingsScreen(
                             )
                         }
                     }
-                }
 
-                // Folder 4: About
-                item(key = SettingFolder.ABOUT_PRIVACY.key) {
-                    SettingFolderCard(
-                        title = "About",
-                        subtitle = "${stringResource(R.string.app_name)} • By ${stringResource(R.string.developer_name)}",
-                        expanded = SettingFolder.ABOUT_PRIVACY.key in settings.expandedFolders,
-                        onToggle = { viewModel.toggleFolder(SettingFolder.ABOUT_PRIVACY.key) },
-                        testTag = "folder_about_privacy"
-                    ) {
-                        AboutRow(label = "App Name", value = stringResource(R.string.app_name))
-                        AboutRow(label = "App Label", value = stringResource(R.string.launcher_label))
-                        AboutRow(label = "Developer", value = stringResource(R.string.developer_name))
-                        AboutRow(
-                            label = "Local Storage",
-                            value = "${uiState.textNotesCount} notes, ${uiState.checklistNotesCount} lists, ${uiState.tagsCount} labels"
-                        )
-                        AboutRow(label = "Version", value = "1.0 (SDK 28–36)")
-                    }
+                    Spacer(modifier = Modifier.weight(1f))
+
+                    SettingsAppFooter()
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SettingsAppFooter() {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp, bottom = 8.dp)
+            .testTag("settings_footer"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surface,
+            shadowElevation = 4.dp,
+            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier
+                .size(64.dp)
+                .testTag("settings_footer_icon")
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.ic_launcher_art),
+                contentDescription = stringResource(R.string.splash_logo_cd),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Text(
+            text = stringResource(R.string.app_name),
+            fontFamily = NewsreaderFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 22.sp,
+            color = MaterialTheme.colorScheme.onBackground,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.testTag("settings_footer_app_name")
+        )
+
+        Text(
+            text = stringResource(R.string.developer_name),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.secondary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.testTag("settings_footer_developer")
+        )
+
+        Text(
+            text = stringResource(R.string.app_version_format, BuildConfig.VERSION_NAME),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.testTag("settings_footer_version")
+        )
     }
 }
 
@@ -390,27 +420,6 @@ private fun NumberCountSelectorRow(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun AboutRow(label: String, value: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }
 
@@ -510,40 +519,5 @@ private fun SettingFolderCard(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun SettingToggleRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange
-        )
     }
 }

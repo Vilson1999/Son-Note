@@ -35,7 +35,6 @@ import androidx.core.content.FileProvider
 import com.example.data.backup.NoteBackupManager
 import com.example.data.local.NoteType
 import com.example.data.local.NoteWithItems
-import com.example.ui.theme.NotePaperTint
 import com.example.ui.theme.TagColor
 import com.example.util.DateUtils
 import kotlinx.coroutines.Dispatchers
@@ -396,14 +395,9 @@ class NoteExporter(private val context: Context) {
             val cardPadH = 56f
             val contentWidth = (width - outerPad * 2 - cardPadH * 2).toInt()
             val note = noteWithItems.note
-            val tint = NotePaperTint.fromIndex(note.colorIndex)
 
             val outerBg = if (isDark) Color.parseColor("#121417") else Color.parseColor("#F4EFE6")
-            val cardBg = if (tint != NotePaperTint.IVORY) {
-                if (isDark) tint.darkColor.toArgb() else tint.lightColor.toArgb()
-            } else {
-                if (isDark) Color.parseColor("#1B1F24") else Color.WHITE
-            }
+            val cardBg = if (isDark) Color.parseColor("#1B1F24") else Color.WHITE
             val primaryText = if (isDark) Color.parseColor("#EBE8E2") else Color.parseColor("#1B1C1E")
             val mutedText = if (isDark) Color.parseColor("#A09C94") else Color.parseColor("#63605B")
             val dividerColor = if (isDark) Color.parseColor("#313740") else Color.parseColor("#E3DDD2")

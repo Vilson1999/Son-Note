@@ -2,7 +2,6 @@ package com.example.ui.editor
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -109,7 +108,6 @@ import com.example.ui.components.ExportNoteDialog
 import com.example.ui.components.ShareSaveDialogMode
 import com.example.ui.components.TagPickerDialog
 import com.example.ui.theme.NewsreaderFontFamily
-import com.example.ui.theme.NotePaperTint
 import com.example.ui.theme.TagColor
 import kotlinx.coroutines.launch
 
@@ -155,15 +153,7 @@ fun NoteEditorScreen(
         allTags.filter { it.id in uiState.selectedTagIds }
     }
 
-    val paperTint = NotePaperTint.fromIndex(uiState.colorIndex)
-    val editorBackground by animateColorAsState(
-        targetValue = if (settings.showPaperTints && paperTint != NotePaperTint.IVORY) {
-            if (isDark) paperTint.darkColor else paperTint.lightColor
-        } else {
-            MaterialTheme.colorScheme.background
-        },
-        label = "editorBackground"
-    )
+    val editorBackground = MaterialTheme.colorScheme.background
 
     // Always persist changes when closing the note or exiting the app
     DisposableEffect(lifecycleOwner) {

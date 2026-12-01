@@ -36,9 +36,8 @@
 
 ### 1. Notes & Tick Lists (Editor)
 - **Dual Note Modes**: Create rich **Text Notes** or interactive **Tick Lists** (checklists), and convert between them anytime from the editor top bar.
-- **Distraction-Free Writing**: Clean editorial canvas with **Newsreader** serif headings and **Plus Jakarta Sans** body typography, plus configurable heading sizes (*Standard*, *Large*, *Extra Large*).
-- **Paper Color Tints**: Personalize notes and editor backgrounds with warm paper tints (*Ivory*, *Warm Cream*, *Sage*, *Sky Mist*, *Blush*, *Lavender*).
-- **Labels & Pinning**: Organize notes with color-coded custom labels and pin important items to the top.
+- **Distraction-Free Writing**: Clean editorial canvas with **Newsreader** serif headings and **Plus Jakarta Sans** body typography, configurable text sizes (`12–40sp`, default `18sp`), and left/center/right alignment.
+- **Labels & Pinning**: Organize notes with color-coded custom labels (shown as card borders on Home and label pills in Editor) and pin important items to the top.
 - **Checklist Controls**: Check off items with optional strikethrough styling for completed tasks.
 - **Automatic Saving**: Edits, menu changes, and notes save automatically on navigation, pause, or app exit.
 
@@ -56,11 +55,9 @@
 
 ### 4. Settings (Folder-Organized)
 All preferences live neatly inside expandable Setting Folders:
-- **Backup & Storage**: Custom storage folder picker, `Download/Son Note` default, auto-backup toggle, manual Backup & Restore.
-- **Appearance**: Theme mode (*Auto*, *Light*, *Dark*), Paper Card Tints, and *Material You* Dynamic Color (Android 12+).
-- **Layout & Sorting**: List/Grid mode, Sort order, Tick List card previews, and Note Label visibility.
-- **Editor & Saving**: Heading size, Auto-save before leaving & exit, Strike through completed ticks, and Delete confirmation prompt.
-- **Privacy & About**: Offline verification badge, local note/list/label counters, developer info, and SDK details.
+- **Grid View**: Configure grid rows and columns (defaults to **3 rows × 2 columns**).
+- **Select Storage**: Choose a custom storage folder for `.txt` files or use the default `Download/Son Note` folder.
+- **App Info Footer**: Displays the app icon, **Son Note**, **Vilson Sonkar**, and current app version at the bottom of Settings.
 
 ### 5. Privacy & Security
 - **100% Offline Architecture**: Requests **no internet permission**, runs **no background telemetry**, and uses **no cloud tracking**.

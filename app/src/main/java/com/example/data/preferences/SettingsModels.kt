@@ -35,18 +35,14 @@ val AVAILABLE_GRID_ROWS = listOf(1, 2, 3, 4, 5)
 val AVAILABLE_GRID_COLUMNS = listOf(1, 2, 3, 4)
 
 enum class SettingFolder(val key: String) {
-    APPEARANCE("appearance"),
     GRID_VIEW("grid_view"),
-    BACKUP_STORAGE("backup_storage"),
-    ABOUT_PRIVACY("about_privacy")
+    BACKUP_STORAGE("backup_storage")
 }
 
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val viewMode: ViewMode = ViewMode.LIST,
     val sortOrder: SortOrder = SortOrder.UPDATED_DESC,
-    val dynamicColor: Boolean = false,
-    val showPaperTints: Boolean = true,
     val showTagsOnCards: Boolean = true,
     val showChecklistPreview: Boolean = true,
     val headingSize: HeadingSize = HeadingSize.EXTRA_LARGE,
@@ -60,7 +56,6 @@ data class AppSettings(
     val autoBackupOnSaveAndExit: Boolean = true,
     val lastBackupAt: Long = 0L,
     val expandedFolders: Set<String> = setOf(
-        SettingFolder.APPEARANCE.key,
         SettingFolder.GRID_VIEW.key,
         SettingFolder.BACKUP_STORAGE.key
     )

@@ -1,6 +1,5 @@
-# R8 minification & compression rules for Son Note
--keepattributes SourceFile,LineNumberTable,*Annotation*
--renamesourcefileattribute S
+# R8 minification & maximum compression rules for Son Note
+-keepattributes *Annotation*
 -repackageclasses 'o'
 -allowaccessmodification
 
@@ -12,4 +11,5 @@
     public static int v(...);
     public static int d(...);
     public static int i(...);
+    public static int w(...);
 }

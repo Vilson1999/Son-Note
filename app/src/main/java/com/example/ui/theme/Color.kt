@@ -50,55 +50,6 @@ val DarkOutline = Color(0xFF313740)
 val DarkOutlineVariant = Color(0xFF272C34)
 val DarkError = Color(0xFFFFB4AB)
 
-enum class NotePaperTint(
-    val index: Int,
-    val label: String,
-    val lightColor: Color,
-    val darkColor: Color,
-    val accentDot: Color
-) {
-    IVORY(
-        index = 0,
-        label = "Paper",
-        lightColor = Color(0xFFFFFFFF),
-        darkColor = Color(0xFF1B1F24),
-        accentDot = Color(0xFFD8D2C5)
-    ),
-    SAND(
-        index = 1,
-        label = "Warm Sand",
-        lightColor = Color(0xFFFBF3E4),
-        darkColor = Color(0xFF26211A),
-        accentDot = Color(0xFFE2B878)
-    ),
-    SAGE(
-        index = 2,
-        label = "Sage Mist",
-        lightColor = Color(0xFFEEF4EF),
-        darkColor = Color(0xFF1A251E),
-        accentDot = Color(0xFF7CA389)
-    ),
-    SLATE(
-        index = 3,
-        label = "Slate Blue",
-        lightColor = Color(0xFFEDF2F7),
-        darkColor = Color(0xFF1A222C),
-        accentDot = Color(0xFF7794B5)
-    ),
-    TERRACOTTA(
-        index = 4,
-        label = "Soft Clay",
-        lightColor = Color(0xFFFAEEEB),
-        darkColor = Color(0xFF2A1E1C),
-        accentDot = Color(0xFFD47B63)
-    );
-
-    companion object {
-        fun fromIndex(index: Int): NotePaperTint =
-            entries.firstOrNull { it.index == index } ?: IVORY
-    }
-}
-
 enum class TagColor(
     val index: Int,
     val label: String,

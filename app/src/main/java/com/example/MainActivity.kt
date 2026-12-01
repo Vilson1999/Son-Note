@@ -79,8 +79,7 @@ class MainActivity : ComponentActivity() {
             }
 
             FolioTheme(
-                themeMode = settings.themeMode,
-                dynamicColor = settings.dynamicColor
+                themeMode = settings.themeMode
             ) {
                 val navController = rememberNavController()
 
@@ -180,7 +179,6 @@ class MainActivity : ComponentActivity() {
                         val settingsViewModel: SettingsViewModel = viewModel(
                             factory = SettingsViewModel.Factory(
                                 settingsRepository = app.settingsRepository,
-                                notesRepository = app.notesRepository,
                                 backupManager = app.backupManager
                             )
                         )

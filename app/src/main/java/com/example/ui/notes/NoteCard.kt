@@ -64,7 +64,6 @@ import com.example.data.local.NoteWithItems
 import com.example.data.preferences.AppSettings
 import com.example.data.preferences.ThemeMode
 import com.example.ui.components.ColoredTagChip
-import com.example.ui.theme.NotePaperTint
 import com.example.ui.theme.TagColor
 import com.example.util.DateUtils
 
@@ -96,17 +95,11 @@ fun NoteCard(
     }
     var menuExpanded by remember { mutableStateOf(false) }
 
-    val tint = NotePaperTint.fromIndex(note.colorIndex)
-    val baseCardColor = if (settings.showPaperTints && tint != NotePaperTint.IVORY) {
-        if (isDark) tint.darkColor else tint.lightColor
-    } else {
-        MaterialTheme.colorScheme.surface
-    }
     val cardColor by animateColorAsState(
         targetValue = if (isSelected) {
             MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
         } else {
-            baseCardColor
+            MaterialTheme.colorScheme.surface
         },
         label = "noteCardColor"
     )

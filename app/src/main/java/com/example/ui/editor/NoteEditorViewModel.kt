@@ -373,16 +373,6 @@ class NoteEditorViewModel(
         scheduleAutoSave()
     }
 
-    fun setColorIndex(colorIndex: Int) {
-        _uiState.update {
-            it.copy(
-                colorIndex = colorIndex,
-                updatedAt = System.currentTimeMillis()
-            )
-        }
-        scheduleAutoSave()
-    }
-
     fun togglePin() {
         _uiState.update {
             it.copy(
