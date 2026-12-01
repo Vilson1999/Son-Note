@@ -59,6 +59,12 @@ interface NoteDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertNoteTagCrossRefs(refs: List<NoteTagCrossRef>)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertNoteTagCrossRef(ref: NoteTagCrossRef)
+
+    @Query("DELETE FROM note_tag_cross_ref WHERE noteId = :noteId AND tagId = :tagId")
+    suspend fun deleteNoteTagCrossRef(noteId: Long, tagId: Long)
+
     @Query("DELETE FROM note_tag_cross_ref WHERE noteId = :noteId")
     suspend fun deleteTagsForNote(noteId: Long)
 

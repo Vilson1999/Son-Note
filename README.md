@@ -34,6 +34,25 @@
 
 ## App Details (Category-Wise)
 
+### Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="public/assets/aistudio/Screenshot_20261201-191834_fe10b79b.png" width="220" alt="Son Note Home Screen Grid View" /><br />
+      <sub><strong>Home Screen (Grid View)</strong></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="public/assets/aistudio/Screenshot_20261201-191838_9743ca23.png" width="220" alt="Son Note Text Note Editor" /><br />
+      <sub><strong>Text Note Editor</strong></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="public/assets/aistudio/Screenshot_20261201-191844_8b4bfef7.png" width="220" alt="Son Note Tick List Editor" /><br />
+      <sub><strong>Tick List Editor</strong></sub>
+    </td>
+  </tr>
+</table>
+
 ### 1. Notes & Tick Lists (Editor)
 - **Dual Note Modes**: Create rich **Text Notes** or interactive **Tick Lists** (checklists), and convert between them anytime from the editor top bar.
 - **Distraction-Free Writing**: Clean editorial canvas with **Newsreader** serif headings and **Plus Jakarta Sans** body typography, configurable text sizes (`12–40sp`, default `18sp`), and left/center/right alignment.

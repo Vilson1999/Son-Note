@@ -18,8 +18,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.MoreVert
@@ -64,6 +66,14 @@ import com.example.data.local.NoteWithItems
 import com.example.data.preferences.AppSettings
 import com.example.data.preferences.ThemeMode
 import com.example.ui.components.ColoredTagChip
+import com.example.ui.theme.DarkGridActionHalo
+import com.example.ui.theme.DarkGridActionPinnedTint
+import com.example.ui.theme.DarkGridActionTint
+import com.example.ui.theme.DarkGridPinnedHalo
+import com.example.ui.theme.LightGridActionHalo
+import com.example.ui.theme.LightGridActionPinnedTint
+import com.example.ui.theme.LightGridActionTint
+import com.example.ui.theme.LightGridPinnedHalo
 import com.example.ui.theme.TagColor
 import com.example.util.DateUtils
 
@@ -79,6 +89,7 @@ fun NoteCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
     onTogglePin: () -> Unit,
+    onLabelsClick: () -> Unit,
     onShareClick: () -> Unit,
     onSaveClick: () -> Unit,
     onPrintClick: () -> Unit,
@@ -148,185 +159,83 @@ fun NoteCard(
         }
         val verticalPad = if (isCompactGrid) 10.dp else 12.dp
         val actionButtonSize = when {
-            isGrid && gridColumns >= 4 -> 22.dp
-            isCompactGrid -> 26.dp
-            isGrid -> 30.dp
-            else -> 34.dp
+            isGrid && gridColumns >= 4 -> 26.dp
+            isCompactGrid -> 31.dp
+            isGrid -> 36.dp
+            else -> 44.dp
         }
-        val pinIconSize = if (isCompactGrid) 14.dp else 16.dp
-        val moreIconSize = if (isCompactGrid) 15.dp else 17.dp
+        val pinIconSize = when {
+            !isGrid -> 24.dp
+            isCompactGrid -> 17.dp
+            else -> 19.dp
+        }
+        val moreIconSize = when {
+            !isGrid -> 26.dp
+            isCompactGrid -> 18.dp
+            else -> 20.dp
+        }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = horizontalPad, vertical = verticalPad)
-        ) {
-            // Heading row with Pin and 3-dot menu directly in front of Heading
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+        val hasTitle = note.title.isNotBlank()
+        val titleStyle = when {
+            !isGrid -> MaterialTheme.typography.titleLarge
+            isCompactGrid -> MaterialTheme.typography.titleSmall.copy(
+                fontWeight = FontWeight.SemiBold
+            )
+            else -> MaterialTheme.typography.titleMedium
+        }
+
+        if (isGrid) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPad, vertical = verticalPad)
             ) {
-                val hasTitle = note.title.isNotBlank()
-                val titleStyle = when {
-                    !isGrid -> MaterialTheme.typography.titleLarge
-                    isCompactGrid -> MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.SemiBold
+                // Heading row with Pin and 3-dot menu in Grid View
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = if (hasTitle) note.title else stringResource(R.string.untitled_note),
+                        style = titleStyle.copy(
+                            fontStyle = if (hasTitle) FontStyle.Normal else FontStyle.Italic
+                        ),
+                        color = if (hasTitle) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                        },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(top = if (isCompactGrid) 1.dp else 2.dp)
                     )
-                    else -> MaterialTheme.typography.titleMedium
+
+                    NoteCardActions(
+                        noteId = note.id,
+                        isPinned = note.isPinned,
+                        isGrid = true,
+                        isDark = isDark,
+                        isSelectionMode = isSelectionMode,
+                        isSelected = isSelected,
+                        isCompactGrid = isCompactGrid,
+                        actionButtonSize = actionButtonSize,
+                        pinIconSize = pinIconSize,
+                        moreIconSize = moreIconSize,
+                        menuExpanded = menuExpanded,
+                        onMenuExpandedChange = { menuExpanded = it },
+                        onTogglePin = onTogglePin,
+                        onLabelsClick = onLabelsClick,
+                        onShareClick = onShareClick,
+                        onSaveClick = onSaveClick,
+                        onPrintClick = onPrintClick,
+                        onDeleteClick = onDeleteClick
+                    )
                 }
-                Text(
-                    text = if (hasTitle) note.title else stringResource(R.string.untitled_note),
-                    style = titleStyle.copy(
-                        fontStyle = if (hasTitle) FontStyle.Normal else FontStyle.Italic
-                    ),
-                    color = if (hasTitle) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                    },
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(top = if (isCompactGrid) 1.dp else 2.dp)
-                )
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (isSelectionMode) {
-                        Box(
-                            modifier = Modifier
-                                .size(actionButtonSize)
-                                .testTag("note_selection_indicator_${note.id}"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isSelected) {
-                                    Icons.Filled.CheckCircle
-                                } else {
-                                    Icons.Outlined.Circle
-                                },
-                                contentDescription = if (isSelected) "Selected" else "Not selected",
-                                modifier = Modifier.size(if (isCompactGrid) 18.dp else 22.dp),
-                                tint = if (isSelected) {
-                                    MaterialTheme.colorScheme.secondary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                                }
-                            )
-                        }
-                    } else {
-                        IconButton(
-                            onClick = onTogglePin,
-                            modifier = Modifier
-                                .size(actionButtonSize)
-                                .testTag("pin_note_${note.id}")
-                        ) {
-                            Icon(
-                                imageVector = if (note.isPinned) {
-                                    Icons.Filled.PushPin
-                                } else {
-                                    Icons.Outlined.PushPin
-                                },
-                                contentDescription = if (note.isPinned) "Unpin note" else "Pin note",
-                                modifier = Modifier.size(pinIconSize),
-                                tint = if (note.isPinned) {
-                                    MaterialTheme.colorScheme.secondary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                                }
-                            )
-                        }
-
-                        Box {
-                            IconButton(
-                                onClick = { menuExpanded = true },
-                                modifier = Modifier
-                                    .size(actionButtonSize)
-                                    .testTag("note_more_${note.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.MoreVert,
-                                    contentDescription = "More actions",
-                                    modifier = Modifier.size(moreIconSize),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                                )
-                            }
-
-                            DropdownMenu(
-                                expanded = menuExpanded,
-                                onDismissRequest = { menuExpanded = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Share") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Share,
-                                            contentDescription = null
-                                        )
-                                    },
-                                    onClick = {
-                                        menuExpanded = false
-                                        onShareClick()
-                                    },
-                                    modifier = Modifier.testTag("note_menu_share_${note.id}")
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Save") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Save,
-                                            contentDescription = null
-                                        )
-                                    },
-                                    onClick = {
-                                        menuExpanded = false
-                                        onSaveClick()
-                                    },
-                                    modifier = Modifier.testTag("note_menu_save_${note.id}")
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Print") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Print,
-                                            contentDescription = null
-                                        )
-                                    },
-                                    onClick = {
-                                        menuExpanded = false
-                                        onPrintClick()
-                                    },
-                                    modifier = Modifier.testTag("note_menu_print_${note.id}")
-                                )
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = "Delete",
-                                            color = MaterialTheme.colorScheme.error
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.DeleteOutline,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error
-                                        )
-                                    },
-                                    onClick = {
-                                        menuExpanded = false
-                                        onDeleteClick()
-                                    },
-                                    modifier = Modifier.testTag("note_menu_delete_${note.id}")
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Content preview ONLY shown in Grid View (List View shows heading only)
-            if (isGrid) {
+                // Content preview ONLY shown in Grid View (List View shows heading only)
                 Spacer(modifier = Modifier.height(if (isCompactGrid) 4.dp else 6.dp))
                 val maxPreviewLines = if (settings.gridRows <= 2) 5 else 3
                 if (note.type == NoteType.TEXT) {
@@ -362,58 +271,345 @@ fun NoteCard(
                     }
                 }
                 Spacer(modifier = Modifier.weight(1f))
+
+                NoteCardFooter(
+                    updatedAt = note.updatedAt,
+                    noteTags = noteTags,
+                    showTags = settings.showTagsOnCards && noteTags.isNotEmpty(),
+                    isGrid = true,
+                    isCompactGrid = isCompactGrid,
+                    isDark = isDark
+                )
+            }
+        } else {
+            // List View: Pin & 3-dot menu centered on the right edge
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPad, vertical = verticalPad),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (hasTitle) note.title else stringResource(R.string.untitled_note),
+                        style = titleStyle.copy(
+                            fontStyle = if (hasTitle) FontStyle.Normal else FontStyle.Italic
+                        ),
+                        color = if (hasTitle) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                        },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    NoteCardFooter(
+                        updatedAt = note.updatedAt,
+                        noteTags = noteTags,
+                        showTags = settings.showTagsOnCards && noteTags.isNotEmpty(),
+                        isGrid = false,
+                        isCompactGrid = false,
+                        isDark = isDark
+                    )
+                }
+
+                NoteCardActions(
+                    noteId = note.id,
+                    isPinned = note.isPinned,
+                    isGrid = false,
+                    isDark = isDark,
+                    isSelectionMode = isSelectionMode,
+                    isSelected = isSelected,
+                    isCompactGrid = false,
+                    actionButtonSize = actionButtonSize,
+                    pinIconSize = pinIconSize,
+                    moreIconSize = moreIconSize,
+                    menuExpanded = menuExpanded,
+                    onMenuExpandedChange = { menuExpanded = it },
+                    onTogglePin = onTogglePin,
+                    onLabelsClick = onLabelsClick,
+                    onShareClick = onShareClick,
+                    onSaveClick = onSaveClick,
+                    onPrintClick = onPrintClick,
+                    onDeleteClick = onDeleteClick
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoteCardActions(
+    noteId: Long,
+    isPinned: Boolean,
+    isGrid: Boolean,
+    isDark: Boolean,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
+    isCompactGrid: Boolean,
+    actionButtonSize: androidx.compose.ui.unit.Dp,
+    pinIconSize: androidx.compose.ui.unit.Dp,
+    moreIconSize: androidx.compose.ui.unit.Dp,
+    menuExpanded: Boolean,
+    onMenuExpandedChange: (Boolean) -> Unit,
+    onTogglePin: () -> Unit,
+    onLabelsClick: () -> Unit,
+    onShareClick: () -> Unit,
+    onSaveClick: () -> Unit,
+    onPrintClick: () -> Unit,
+    onDeleteClick: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (isGrid && !isSelectionMode) 2.dp else 0.dp)
+    ) {
+        if (isSelectionMode) {
+            Box(
+                modifier = Modifier
+                    .size(actionButtonSize)
+                    .testTag("note_selection_indicator_$noteId"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isSelected) {
+                        Icons.Filled.CheckCircle
+                    } else {
+                        Icons.Outlined.Circle
+                    },
+                    contentDescription = if (isSelected) "Selected" else "Not selected",
+                    modifier = Modifier.size(if (isCompactGrid) 18.dp else 24.dp),
+                    tint = if (isSelected) {
+                        MaterialTheme.colorScheme.secondary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                    }
+                )
+            }
+        } else {
+            val pinTint = when {
+                isGrid && isPinned -> if (isDark) DarkGridActionPinnedTint else LightGridActionPinnedTint
+                isGrid -> if (isDark) DarkGridActionTint else LightGridActionTint
+                isPinned -> MaterialTheme.colorScheme.secondary
+                else -> MaterialTheme.colorScheme.onSurface
+            }
+            val moreTint = if (isGrid) {
+                if (isDark) DarkGridActionTint else LightGridActionTint
             } else {
-                Spacer(modifier = Modifier.height(8.dp))
+                MaterialTheme.colorScheme.onSurface
+            }
+            val pinHalo = when {
+                !isGrid -> null
+                isPinned -> if (isDark) DarkGridPinnedHalo else LightGridPinnedHalo
+                else -> if (isDark) DarkGridActionHalo else LightGridActionHalo
+            }
+            val moreHalo = if (isGrid) {
+                if (isDark) DarkGridActionHalo else LightGridActionHalo
+            } else {
+                null
+            }
+            val haloSize = (actionButtonSize - 4.dp).coerceAtLeast(22.dp)
+
+            IconButton(
+                onClick = onTogglePin,
+                modifier = Modifier
+                    .size(actionButtonSize)
+                    .testTag("pin_note_$noteId")
+            ) {
+                Box(
+                    modifier = if (pinHalo != null) {
+                        Modifier
+                            .size(haloSize)
+                            .clip(CircleShape)
+                            .background(pinHalo)
+                    } else {
+                        Modifier
+                    },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isPinned) {
+                            Icons.Filled.PushPin
+                        } else {
+                            Icons.Outlined.PushPin
+                        },
+                        contentDescription = if (isPinned) "Unpin note" else "Pin note",
+                        modifier = Modifier.size(pinIconSize),
+                        tint = pinTint
+                    )
+                }
             }
 
-            // Footer Row: Date (bottom-left) and Note Labels (bottom-right)
-            val showTags = settings.showTagsOnCards && noteTags.isNotEmpty()
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (isGrid) {
-                        DateUtils.formatCompactDate(note.updatedAt)
-                    } else {
-                        DateUtils.formatNoteDate(note.updatedAt)
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                    maxLines = 1,
-                    softWrap = false
-                )
-
-                if (showTags) {
-                    val maxTagsToShow = if (isGrid) 1 else 3
-                    val visibleTags = noteTags.take(maxTagsToShow)
-                    Spacer(modifier = Modifier.width(if (isCompactGrid) 4.dp else 8.dp))
-                    FlowRow(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+            Box {
+                IconButton(
+                    onClick = { onMenuExpandedChange(true) },
+                    modifier = Modifier
+                        .size(actionButtonSize)
+                        .testTag("note_more_$noteId")
+                ) {
+                    Box(
+                        modifier = if (moreHalo != null) {
+                            Modifier
+                                .size(haloSize)
+                                .clip(CircleShape)
+                                .background(moreHalo)
+                        } else {
+                            Modifier
+                        },
+                        contentAlignment = Alignment.Center
                     ) {
-                        visibleTags.forEach { tag ->
-                            ColoredTagChip(
-                                tag = tag,
-                                isDark = isDark,
-                                compact = true
+                        Icon(
+                            imageVector = Icons.Filled.MoreVert,
+                            contentDescription = "More actions",
+                            modifier = Modifier.size(moreIconSize),
+                            tint = moreTint
+                        )
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { onMenuExpandedChange(false) }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Add / Remove Label") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.Label,
+                                contentDescription = null
                             )
-                        }
-                        if (noteTags.size > maxTagsToShow) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.surfaceVariant
-                            ) {
-                                Text(
-                                    text = "+${noteTags.size - maxTagsToShow}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
+                        },
+                        onClick = {
+                            onMenuExpandedChange(false)
+                            onLabelsClick()
+                        },
+                        modifier = Modifier.testTag("note_menu_labels_$noteId")
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Share") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Share,
+                                contentDescription = null
+                            )
+                        },
+                        onClick = {
+                            onMenuExpandedChange(false)
+                            onShareClick()
+                        },
+                        modifier = Modifier.testTag("note_menu_share_$noteId")
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Save") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Save,
+                                contentDescription = null
+                            )
+                        },
+                        onClick = {
+                            onMenuExpandedChange(false)
+                            onSaveClick()
+                        },
+                        modifier = Modifier.testTag("note_menu_save_$noteId")
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Print") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Print,
+                                contentDescription = null
+                            )
+                        },
+                        onClick = {
+                            onMenuExpandedChange(false)
+                            onPrintClick()
+                        },
+                        modifier = Modifier.testTag("note_menu_print_$noteId")
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = "Delete",
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        },
+                        onClick = {
+                            onMenuExpandedChange(false)
+                            onDeleteClick()
+                        },
+                        modifier = Modifier.testTag("note_menu_delete_$noteId")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NoteCardFooter(
+    updatedAt: Long,
+    noteTags: List<com.example.data.local.TagEntity>,
+    showTags: Boolean,
+    isGrid: Boolean,
+    isCompactGrid: Boolean,
+    isDark: Boolean
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = if (isGrid) {
+                DateUtils.formatCompactDate(updatedAt)
+            } else {
+                DateUtils.formatNoteDate(updatedAt)
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+            maxLines = 1,
+            softWrap = false
+        )
+
+        if (showTags) {
+            val maxTagsToShow = if (isGrid) 1 else 3
+            val visibleTags = noteTags.take(maxTagsToShow)
+            Spacer(modifier = Modifier.width(if (isCompactGrid) 4.dp else 8.dp))
+            FlowRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                visibleTags.forEach { tag ->
+                    ColoredTagChip(
+                        tag = tag,
+                        isDark = isDark,
+                        compact = true
+                    )
+                }
+                if (noteTags.size > maxTagsToShow) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        Text(
+                            text = "+${noteTags.size - maxTagsToShow}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
                     }
                 }
             }

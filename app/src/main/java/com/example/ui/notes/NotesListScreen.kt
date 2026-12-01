@@ -92,6 +92,7 @@ import com.example.data.preferences.ThemeMode
 import com.example.data.preferences.ViewMode
 import com.example.ui.components.ExportNoteDialog
 import com.example.ui.components.ShareSaveDialogMode
+import com.example.ui.components.TagPickerDialog
 
 private data class ShareSaveRequest(
     val notes: List<NoteWithItems>,
@@ -115,6 +116,7 @@ fun NotesListScreen(
     var pendingBatchDeleteCount by remember { mutableStateOf<Int?>(null) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var pendingShareSaveRequest by remember { mutableStateOf<ShareSaveRequest?>(null) }
+    var pendingLabelNoteId by remember { mutableStateOf<Long?>(null) }
     var isCreationPillVisible by remember { mutableStateOf(true) }
 
     val shareNote: (NoteWithItems) -> Unit = { entry ->
@@ -524,6 +526,7 @@ fun NotesListScreen(
                                                 onTogglePin = {
                                                     viewModel.togglePin(entry.note.id, entry.note.isPinned)
                                                 },
+                                                onLabelsClick = { pendingLabelNoteId = entry.note.id },
                                                 onShareClick = { shareNote(entry) },
                                                 onSaveClick = { saveNoteFile(entry) },
                                                 onPrintClick = { printNote(entry) },
@@ -570,6 +573,7 @@ fun NotesListScreen(
                                             onTogglePin = {
                                                 viewModel.togglePin(entry.note.id, entry.note.isPinned)
                                             },
+                                            onLabelsClick = { pendingLabelNoteId = entry.note.id },
                                             onShareClick = { shareNote(entry) },
                                             onSaveClick = { saveNoteFile(entry) },
                                             onPrintClick = { printNote(entry) },
@@ -641,6 +645,7 @@ fun NotesListScreen(
                                                     onTogglePin = {
                                                         viewModel.togglePin(entry.note.id, entry.note.isPinned)
                                                     },
+                                                    onLabelsClick = { pendingLabelNoteId = entry.note.id },
                                                     onShareClick = { shareNote(entry) },
                                                     onSaveClick = { saveNoteFile(entry) },
                                                     onPrintClick = { printNote(entry) },
@@ -692,6 +697,7 @@ fun NotesListScreen(
                                                 onTogglePin = {
                                                     viewModel.togglePin(entry.note.id, entry.note.isPinned)
                                                 },
+                                                onLabelsClick = { pendingLabelNoteId = entry.note.id },
                                                 onShareClick = { shareNote(entry) },
                                                 onSaveClick = { saveNoteFile(entry) },
                                                 onPrintClick = { printNote(entry) },
@@ -806,6 +812,38 @@ fun NotesListScreen(
                 }
             }
         )
+    }
+
+    pendingLabelNoteId?.let { targetNoteId ->
+        val targetNote = readyState?.notes?.firstOrNull { it.note.id == targetNoteId }
+        if (targetNote != null) {
+            val selectedIds = targetNote.tags.map { it.id }.toSet()
+            TagPickerDialog(
+                title = "Note Labels",
+                allTags = readyState.allTags,
+                selectedTagIds = selectedIds,
+                isDark = isCurrentlyDark,
+                onToggleTag = { tagId ->
+                    viewModel.toggleTagForNote(
+                        noteId = targetNoteId,
+                        tagId = tagId,
+                        currentlyAssigned = tagId in selectedIds
+                    )
+                },
+                onCreateTag = { name, colorIndex ->
+                    viewModel.createAndAssignTagForNote(
+                        noteId = targetNoteId,
+                        name = name,
+                        colorIndex = colorIndex
+                    )
+                },
+                onUpdateTagColor = { tag, newColor ->
+                    viewModel.updateTag(tag.copy(colorIndex = newColor))
+                },
+                onDeleteTag = viewModel::deleteTag,
+                onDismiss = { pendingLabelNoteId = null }
+            )
+        }
     }
 }
 

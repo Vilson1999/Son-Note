@@ -201,43 +201,18 @@ fun TagPickerDialog(
                         .testTag("create_tag_input")
                 )
 
-                // Color picker swatches for new tag
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TagColor.entries.forEach { color ->
-                        val isChosen = newTagColorIndex == color.index
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .background(color.dotColor)
-                                .then(
-                                    if (isChosen) {
-                                        Modifier.border(
-                                            2.5.dp,
-                                            MaterialTheme.colorScheme.onSurface,
-                                            CircleShape
-                                        )
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                                .clickable { newTagColorIndex = color.index }
-                                .testTag("tag_color_swatch_${color.index}"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (isChosen) {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = color.label,
-                                    tint = MaterialTheme.colorScheme.surface,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                        }
-                    }
+                // Color picker swatches for new tag (10 Normal + 10 Lite = 20 colors)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Colors (Normal / Lite)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    TagColorPairPicker(
+                        selectedColorIndex = newTagColorIndex,
+                        onSelectColor = { newTagColorIndex = it },
+                        swatchSize = 23.dp
+                    )
                 }
 
                 if (newTagName.isNotBlank()) {
@@ -359,37 +334,17 @@ fun TagPickerDialog(
                                 }
 
                                 if (editingColorForTagId == tag.id) {
-                                    FlowRow(
+                                    TagColorPairPicker(
+                                        selectedColorIndex = tag.colorIndex,
+                                        onSelectColor = { selectedIndex ->
+                                            onUpdateTagColor(tag, selectedIndex)
+                                            editingColorForTagId = null
+                                        },
+                                        swatchSize = 20.dp,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(start = 16.dp, end = 8.dp, bottom = 6.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        TagColor.entries.forEach { option ->
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(22.dp)
-                                                    .clip(CircleShape)
-                                                    .background(option.dotColor)
-                                                    .then(
-                                                        if (tag.colorIndex == option.index) {
-                                                            Modifier.border(
-                                                                2.dp,
-                                                                MaterialTheme.colorScheme.onSurface,
-                                                                CircleShape
-                                                            )
-                                                        } else {
-                                                            Modifier
-                                                        }
-                                                    )
-                                                    .clickable {
-                                                        onUpdateTagColor(tag, option.index)
-                                                        editingColorForTagId = null
-                                                    }
-                                            )
-                                        }
-                                    }
+                                            .padding(start = 12.dp, end = 8.dp, bottom = 6.dp)
+                                    )
                                 }
                             }
                         }
@@ -403,4 +358,69 @@ fun TagPickerDialog(
             }
         }
     )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TagColorPairPicker(
+    selectedColorIndex: Int,
+    onSelectColor: (Int) -> Unit,
+    swatchSize: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier
+) {
+    FlowRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        TagColor.pairedFamilies.forEach { (normalColor, liteColor) ->
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                border = BorderStroke(
+                    0.5.dp,
+                    MaterialTheme.colorScheme.outlineVariant
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf(normalColor, liteColor).forEach { color ->
+                        val isChosen = selectedColorIndex == color.index
+                        Box(
+                            modifier = Modifier
+                                .size(swatchSize)
+                                .clip(CircleShape)
+                                .background(color.dotColor)
+                                .then(
+                                    if (isChosen) {
+                                        Modifier.border(
+                                            2.dp,
+                                            MaterialTheme.colorScheme.onSurface,
+                                            CircleShape
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .clickable { onSelectColor(color.index) }
+                                .testTag("tag_color_swatch_${color.index}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isChosen) {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = color.label,
+                                    tint = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.size(swatchSize * 0.58f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

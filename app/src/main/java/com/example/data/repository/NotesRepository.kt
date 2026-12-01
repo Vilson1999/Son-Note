@@ -3,6 +3,7 @@ package com.example.data.repository
 import com.example.data.local.ChecklistItemEntity
 import com.example.data.local.NoteDao
 import com.example.data.local.NoteEntity
+import com.example.data.local.NoteTagCrossRef
 import com.example.data.local.NoteType
 import com.example.data.local.NoteWithItems
 import com.example.data.local.TagEntity
@@ -96,5 +97,13 @@ class NotesRepository(private val noteDao: NoteDao) {
 
     suspend fun deleteTag(tagId: Long) {
         noteDao.deleteTagById(tagId)
+    }
+
+    suspend fun setTagAssigned(noteId: Long, tagId: Long, assigned: Boolean) {
+        if (assigned) {
+            noteDao.insertNoteTagCrossRef(NoteTagCrossRef(noteId = noteId, tagId = tagId))
+        } else {
+            noteDao.deleteNoteTagCrossRef(noteId = noteId, tagId = tagId)
+        }
     }
 }

@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.backup.NoteBackupManager
 import com.example.data.local.NoteWithItems
+import com.example.data.local.TagEntity
 import com.example.data.preferences.AppSettings
 import com.example.data.preferences.SettingsRepository
 import com.example.data.preferences.SortOrder
@@ -29,7 +30,8 @@ sealed interface NotesListUiState {
         val notes: List<NoteWithItems>,
         val totalNotesCount: Int,
         val settings: AppSettings,
-        val selectedNoteIds: Set<Long> = emptySet()
+        val selectedNoteIds: Set<Long> = emptySet(),
+        val allTags: List<TagEntity> = emptyList()
     ) : NotesListUiState {
         val isSelectionMode: Boolean
             get() = selectedNoteIds.isNotEmpty()
@@ -56,14 +58,16 @@ class NotesListViewModel(
         filteredNotesFlow,
         notesRepository.allNotesFlow,
         settingsRepository.settingsFlow,
-        selectedNoteIds
-    ) { filteredNotes, allNotes, settings, selectedIds ->
+        selectedNoteIds,
+        notesRepository.allTagsFlow
+    ) { filteredNotes, allNotes, settings, selectedIds, allTags ->
         val validIds = filteredNotes.mapTo(HashSet()) { it.note.id }
         NotesListUiState.Ready(
             notes = filteredNotes,
             totalNotesCount = allNotes.size,
             settings = settings,
-            selectedNoteIds = selectedIds.intersect(validIds)
+            selectedNoteIds = selectedIds.intersect(validIds),
+            allTags = allTags
         )
     }.stateIn(
         scope = viewModelScope,
@@ -140,6 +144,47 @@ class NotesListViewModel(
         selectedNoteIds.value = emptySet()
         viewModelScope.launch {
             notesRepository.deleteNotes(idsToDelete)
+            backupManager?.triggerAutoBackupAsync()
+        }
+    }
+
+    fun toggleTagForNote(noteId: Long, tagId: Long, currentlyAssigned: Boolean) {
+        viewModelScope.launch {
+            notesRepository.setTagAssigned(
+                noteId = noteId,
+                tagId = tagId,
+                assigned = !currentlyAssigned
+            )
+            backupManager?.triggerAutoBackupAsync()
+        }
+    }
+
+    fun createAndAssignTagForNote(noteId: Long, name: String, colorIndex: Int) {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return
+        viewModelScope.launch {
+            val newTagId = notesRepository.createTag(cleanName, colorIndex)
+            if (newTagId > 0L) {
+                notesRepository.setTagAssigned(
+                    noteId = noteId,
+                    tagId = newTagId,
+                    assigned = true
+                )
+                backupManager?.triggerAutoBackupAsync()
+            }
+        }
+    }
+
+    fun updateTag(tag: TagEntity) {
+        viewModelScope.launch {
+            notesRepository.updateTag(tag)
+            backupManager?.triggerAutoBackupAsync()
+        }
+    }
+
+    fun deleteTag(tagId: Long) {
+        viewModelScope.launch {
+            notesRepository.deleteTag(tagId)
             backupManager?.triggerAutoBackupAsync()
         }
     }
