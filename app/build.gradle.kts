@@ -16,9 +16,11 @@ android {
     applicationId = "com.aistudio.folionotes.qrtxmn"
     minSdk = 28
     targetSdk = 36
+    val ciVersionCode = System.getenv("CI_VERSION_CODE")?.toIntOrNull()
     val ciRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
-    versionCode = if (ciRunNumber != null) ciRunNumber + 1 else 2
-    versionName = "1.0"
+    versionCode = ciVersionCode ?: if (ciRunNumber != null) ciRunNumber + 1 else 2
+    val ciVersionName = System.getenv("CI_VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() }
+    versionName = ciVersionName ?: "1.0.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

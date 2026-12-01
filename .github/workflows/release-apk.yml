@@ -10,8 +10,17 @@ on:
     types: [published]
   workflow_dispatch:
     inputs:
+      version_bump:
+        description: 'Version increment (patch: 1.0.x, minor: 1.x.0, major: x.0.0)'
+        required: false
+        default: 'patch'
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
       release_tag:
-        description: 'Release tag (e.g. v1.0)'
+        description: 'Optional exact release tag/version (e.g. v1.2.1)'
         required: false
         default: ''
 
@@ -31,6 +40,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -45,21 +56,128 @@ jobs:
 
       - name: Resolve Version and Release Tag
         id: meta
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          RELEASE_TAG_EVENT: ${{ github.event.release.tag_name }}
+          INPUT_RELEASE_TAG: ${{ github.event.inputs.release_tag }}
+          INPUT_BUMP: ${{ github.event.inputs.version_bump }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
-          VERSION=$(grep 'versionName' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
-          VERSION="${VERSION:-1.0}"
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          python3 - <<'PY'
+          import os, re, subprocess
 
-          if [[ "${{ github.event_name }}" == "release" && -n "${{ github.event.release.tag_name }}" ]]; then
-            TAG="${{ github.event.release.tag_name }}"
-          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            TAG="${{ github.ref_name }}"
-          elif [[ -n "${{ github.event.inputs.release_tag }}" ]]; then
-            TAG="${{ github.event.inputs.release_tag }}"
-          else
-            TAG="v${VERSION}"
-          fi
-          echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+          def parse_ver(s):
+              m = re.match(r'^v?(\d+)\.(\d+)(?:\.(\d+))?$', s.strip())
+              if not m:
+                  return None
+              return (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0))
+
+          def fmt_ver(t):
+              return f"{t[0]}.{t[1]}.{t[2]}"
+
+          def run_cmd(cmd):
+              try:
+                  p = subprocess.run(cmd, capture_output=True, text=True)
+                  return p.stdout if p.returncode == 0 else ""
+              except FileNotFoundError:
+                  return ""
+
+          # Read base version from app/build.gradle.kts
+          gradle_ver = (1, 0, 1)
+          with open("app/build.gradle.kts", "r", encoding="utf-8") as f:
+              text = f.read()
+          m = re.search(r'^\s*versionName\s*=.*"(\d+\.\d+(?:\.\d+)?)"', text, re.M)
+          if m:
+              parsed = parse_ver(m.group(1))
+              if parsed:
+                  gradle_ver = parsed
+
+          # Collect all existing git tags & GitHub releases
+          existing_tags = set()
+          existing_vers = []
+          for line in run_cmd(["git", "ls-remote", "--tags", "origin"]).splitlines():
+              parts = line.split("refs/tags/")
+              if len(parts) == 2:
+                  t = parts[1].replace("^{}", "").strip()
+                  existing_tags.add(t)
+                  pv = parse_ver(t)
+                  if pv:
+                      existing_vers.append(pv)
+
+          for line in run_cmd(["gh", "release", "list", "--limit", "100", "--json", "tagName", "--jq", ".[].tagName"]).splitlines():
+              t = line.strip()
+              if t:
+                  existing_tags.add(t)
+                  pv = parse_ver(t)
+                  if pv:
+                      existing_vers.append(pv)
+
+          event_name = os.environ.get("EVENT_NAME", "")
+          ref = os.environ.get("REF", "")
+          ref_name = os.environ.get("REF_NAME", "")
+          release_tag_event = os.environ.get("RELEASE_TAG_EVENT", "").strip()
+          input_tag = os.environ.get("INPUT_RELEASE_TAG", "").strip()
+          input_bump = os.environ.get("INPUT_BUMP", "patch").strip().lower()
+          commit_msg = os.environ.get("COMMIT_MSG", "").lower()
+          run_number = int(os.environ.get("RUN_NUMBER", "1") or "1")
+
+          explicit_tag = None
+          if event_name == "release" and release_tag_event:
+              explicit_tag = release_tag_event
+          elif ref.startswith("refs/tags/") and ref_name:
+              explicit_tag = ref_name
+          elif input_tag:
+              explicit_tag = input_tag if input_tag.startswith("v") else f"v{input_tag}"
+
+          if explicit_tag:
+              tag = explicit_tag
+              pv = parse_ver(tag)
+              version_tuple = pv if pv else gradle_ver
+              version = fmt_ver(version_tuple) if pv else tag.lstrip("v")
+          else:
+              bump = input_bump if input_bump in ("major", "minor", "patch") else "patch"
+              if "[major]" in commit_msg or "#major" in commit_msg:
+                  bump = "major"
+              elif "[minor]" in commit_msg or "#minor" in commit_msg:
+                  bump = "minor"
+
+              max_existing = max(existing_vers) if existing_vers else (1, 0, 0)
+              if gradle_ver > max_existing and f"v{fmt_ver(gradle_ver)}" not in existing_tags and fmt_ver(gradle_ver) not in existing_tags:
+                  next_ver = gradle_ver
+              else:
+                  maj, min_, pat = max_existing
+                  if bump == "major":
+                      next_ver = (maj + 1, 0, 0)
+                  elif bump == "minor":
+                      next_ver = (maj, min_ + 1, 0)
+                  else:
+                      next_ver = (maj, min_, pat + 1)
+
+              while f"v{fmt_ver(next_ver)}" in existing_tags or fmt_ver(next_ver) in existing_tags:
+                  next_ver = (next_ver[0], next_ver[1], next_ver[2] + 1)
+
+              version_tuple = next_ver
+              version = fmt_ver(version_tuple)
+              tag = f"v{version}"
+
+          maj, min_, pat = version_tuple
+          version_code = maj * 100000 + min_ * 1000 + pat * 100 + run_number
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"version={version}\n")
+              out.write(f"release_tag={tag}\n")
+              out.write(f"version_code={version_code}\n")
+
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as envf:
+              envf.write(f"CI_VERSION_NAME={version}\n")
+              envf.write(f"CI_VERSION_CODE={version_code}\n")
+
+          print(f"Resolved version={version}, release_tag={tag}, version_code={version_code}")
+          PY
 
       - name: Restore Cached Release Keystore
         id: restore_keystore
