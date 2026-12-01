@@ -61,6 +61,15 @@ jobs:
           fi
           echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
 
+      - name: Restore Cached Release Keystore
+        id: restore_keystore
+        uses: actions/cache/restore@v4
+        with:
+          path: my-upload-key.jks
+          key: son-note-upload-keystore-v1-${{ github.run_id }}
+          restore-keys: |
+            son-note-upload-keystore-v1-
+
       - name: Prepare Release Keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -72,7 +81,14 @@ jobs:
             echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
             echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "USING_SECRET_KEYSTORE=true" >> "$GITHUB_ENV"
+          elif [ -s "$KEYSTORE_FILE" ]; then
+            echo "Reusing cached persistent release keystore."
+            echo "STORE_PASSWORD=androidrelease" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=androidrelease" >> "$GITHUB_ENV"
+            echo "USING_SECRET_KEYSTORE=false" >> "$GITHUB_ENV"
           else
+            echo "Generating initial persistent release keystore..."
             keytool -genkeypair -noprompt -v \
               -keystore "$KEYSTORE_FILE" \
               -storepass androidrelease \
@@ -82,8 +98,16 @@ jobs:
               -dname "CN=Vilson Sonkar, O=Son Note, C=IN"
             echo "STORE_PASSWORD=androidrelease" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=androidrelease" >> "$GITHUB_ENV"
+            echo "USING_SECRET_KEYSTORE=false" >> "$GITHUB_ENV"
           fi
           echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+
+      - name: Save Release Keystore to Cache
+        if: ${{ env.USING_SECRET_KEYSTORE == 'false' }}
+        uses: actions/cache/save@v4
+        with:
+          path: my-upload-key.jks
+          key: son-note-upload-keystore-v1-${{ github.run_id }}
 
       - name: Build Separate Compressed APKs (arm, arm64, universal)
         run: |

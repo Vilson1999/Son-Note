@@ -159,20 +159,20 @@ fun NoteCard(
         }
         val verticalPad = if (isCompactGrid) 10.dp else 12.dp
         val actionButtonSize = when {
-            isGrid && gridColumns >= 4 -> 26.dp
-            isCompactGrid -> 31.dp
-            isGrid -> 36.dp
-            else -> 44.dp
+            isGrid && gridColumns >= 4 -> 22.dp
+            isCompactGrid -> 26.dp
+            isGrid -> 30.dp
+            else -> 36.dp
         }
         val pinIconSize = when {
-            !isGrid -> 24.dp
-            isCompactGrid -> 17.dp
-            else -> 19.dp
+            !isGrid -> 19.dp
+            isCompactGrid -> 14.dp
+            else -> 15.dp
         }
         val moreIconSize = when {
-            !isGrid -> 26.dp
-            isCompactGrid -> 18.dp
-            else -> 20.dp
+            !isGrid -> 21.dp
+            isCompactGrid -> 14.dp
+            else -> 16.dp
         }
 
         val hasTitle = note.title.isNotBlank()
@@ -411,7 +411,7 @@ private fun NoteCardActions(
             } else {
                 null
             }
-            val haloSize = (actionButtonSize - 4.dp).coerceAtLeast(22.dp)
+            val haloSize = (actionButtonSize - 4.dp).coerceAtLeast(20.dp)
 
             IconButton(
                 onClick = onTogglePin,
