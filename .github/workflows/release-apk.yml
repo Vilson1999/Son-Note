@@ -181,62 +181,323 @@ jobs:
 
       - name: Prepare Saved Release Keystore
         env:
-          SEC_KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
-          SEC_SIGNING_KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
-          SEC_SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
-          VAR_KEYSTORE_B64: ${{ vars.KEYSTORE_BASE64 }}
-          VAR_SIGNING_KEY: ${{ vars.SIGNING_KEY }}
-          SEC_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          SEC_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          VAR_STORE_PASSWORD: ${{ vars.STORE_PASSWORD }}
-          SEC_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          SEC_KEY_PASS: ${{ secrets.KEY_PASS }}
-          VAR_KEY_PASSWORD: ${{ vars.KEY_PASSWORD }}
-          SEC_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          VAR_KEY_ALIAS: ${{ vars.KEY_ALIAS }}
+          ALL_SECRETS_JSON: ${{ toJSON(secrets) }}
+          ALL_VARS_JSON: ${{ toJSON(vars) }}
         run: |
-          KEYSTORE_FILE="${{ runner.temp }}/release-upload-key.jks"
-          RAW_B64="${SEC_KEYSTORE_B64:-${SEC_SIGNING_KEYSTORE_B64:-${SEC_SIGNING_KEY:-${VAR_KEYSTORE_B64:-${VAR_SIGNING_KEY}}}}}"
-          RAW_STORE_PASS="${SEC_STORE_PASSWORD:-${SEC_KEYSTORE_PASSWORD:-${VAR_STORE_PASSWORD}}}"
-          RAW_KEY_PASS="${SEC_KEY_PASSWORD:-${SEC_KEY_PASS:-${VAR_KEY_PASSWORD:-${RAW_STORE_PASS}}}}"
-          RAW_ALIAS="${SEC_KEY_ALIAS:-${VAR_KEY_ALIAS}}"
+          python3 - <<'PY'
+          import base64
+          import binascii
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
 
-          if [ -z "$RAW_B64" ] || [ -z "$RAW_STORE_PASS" ] || [ -z "$RAW_KEY_PASS" ]; then
-            echo "ERROR: Saved signing key not found in GitHub Secrets/Variables."
-            echo "Configure KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD (and optional KEY_ALIAS) in GitHub Secrets/Variables."
-            exit 1
-          fi
+          runner_temp = os.environ.get("RUNNER_TEMP") or "/tmp"
+          keystore_path = os.path.join(runner_temp, "release-upload-key.jks")
 
-          printf '%s' "$RAW_B64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_FILE"
-          if [ ! -s "$KEYSTORE_FILE" ]; then
-            echo "ERROR: Decoded release keystore file is empty."
-            exit 1
-          fi
+          def load_map(env_name):
+              raw = os.environ.get(env_name, "").strip()
+              if not raw:
+                  return {}
+              try:
+                  data = json.loads(raw)
+              except Exception:
+                  return {}
+              if not isinstance(data, dict):
+                  return {}
+              out = {}
+              for k, v in data.items():
+                  if not isinstance(k, str) or v is None:
+                      continue
+                  val = str(v).strip()
+                  if val and k != "GITHUB_TOKEN":
+                      out[k] = val
+              return out
 
-          KEYTOOL_OUT=$(keytool -list -keystore "$KEYSTORE_FILE" -storepass "$RAW_STORE_PASS" 2>&1) || {
-            echo "ERROR: Failed to open saved keystore. Verify STORE_PASSWORD and base64 KEYSTORE_BASE64."
-            exit 1
-          }
+          secrets_map = load_map("ALL_SECRETS_JSON")
+          vars_map = load_map("ALL_VARS_JSON")
 
-          if ! echo "$KEYTOOL_OUT" | grep -qE "^upload,"; then
-            SOURCE_ALIAS="$RAW_ALIAS"
-            if [ -z "$SOURCE_ALIAS" ]; then
-              SOURCE_ALIAS=$(echo "$KEYTOOL_OUT" | awk -F',' '/PrivateKeyEntry/ {print $1; exit}')
-            fi
-            if [ -z "$SOURCE_ALIAS" ]; then
-              echo "ERROR: Could not locate a PrivateKeyEntry alias inside the saved keystore."
-              exit 1
-            fi
-            keytool -changealias \
-              -keystore "$KEYSTORE_FILE" \
-              -storepass "$RAW_STORE_PASS" \
-              -alias "$SOURCE_ALIAS" \
-              -destalias upload
-          fi
+          # Combined lookup: secrets override vars when same key name exists
+          combined = {}
+          for k, v in vars_map.items():
+              combined[k] = v
+          for k, v in secrets_map.items():
+              combined[k] = v
+          upper_lookup = {k.upper(): (k, v) for k, v in combined.items()}
 
-          echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
-          echo "STORE_PASSWORD=$RAW_STORE_PASS" >> "$GITHUB_ENV"
-          echo "KEY_PASSWORD=$RAW_KEY_PASS" >> "$GITHUB_ENV"
+          def pick_by_names(names):
+              for name in names:
+                  if name.upper() in upper_lookup:
+                      return upper_lookup[name.upper()]
+              return None, None
+
+          def decode_keystore_candidate(raw_val):
+              s = raw_val.strip().strip('"').strip("'")
+              if s.startswith("data:") and ";base64," in s:
+                  s = s.split(";base64,", 1)[1]
+              s = re.sub(r"\s+", "", s)
+              if not s:
+                  return None
+              pad = (-len(s)) % 4
+              if pad:
+                  s_padded = s + ("=" * pad)
+              else:
+                  s_padded = s
+              for decoder in (base64.b64decode, base64.urlsafe_b64decode):
+                  try:
+                      raw_bytes = decoder(s_padded)
+                      if len(raw_bytes) >= 32:
+                          return raw_bytes
+                  except (binascii.Error, ValueError):
+                      pass
+              return None
+
+          def is_keystore_magic(b):
+              if not b or len(b) < 4:
+                  return False
+              # JKS: FE ED FE ED | JCEKS: CE CE CE CE | PKCS12 DER ASN.1 SEQUENCE: 30 82 or 30 80
+              return (
+                  b[:4] == b"\xfe\xed\xfe\xed"
+                  or b[:4] == b"\xce\xce\xce\xce"
+                  or b[:2] in (b"\x30\x82", b"\x30\x80")
+              )
+
+          def is_password_like_key(k_upper):
+              return any(tok in k_upper for tok in ("PASS", "PWD", "SECRET_PHRASE"))
+
+          def is_alias_like_key(k_upper):
+              return "ALIAS" in k_upper
+
+          # 1. Resolve keystore bytes
+          keystore_priority = [
+              "KEYSTORE_BASE64",
+              "SIGNING_KEYSTORE_BASE64",
+              "RELEASE_KEYSTORE_BASE64",
+              "ANDROID_KEYSTORE_BASE64",
+              "UPLOAD_KEYSTORE_BASE64",
+              "KEYSTORE_B64",
+              "SIGNING_KEY_BASE64",
+              "SIGN_KEY_BASE64",
+              "SIGNING_KEY",
+              "SIGN_KEY",
+              "RELEASE_KEYSTORE",
+              "ANDROID_KEYSTORE",
+              "UPLOAD_KEYSTORE",
+              "MY_UPLOAD_KEY",
+              "KEYSTORE",
+              "KEY_STORE",
+              "KEY_STORE_BASE64",
+              "JKS_BASE64",
+              "JKS",
+              "RELEASE_KEY",
+              "UPLOAD_KEY",
+          ]
+
+          ks_key, ks_raw = pick_by_names(keystore_priority)
+          ks_bytes = decode_keystore_candidate(ks_raw) if ks_raw else None
+
+          if ks_bytes is None:
+              # Inspect every non-password/non-alias entry for valid keystore magic headers first
+              for k, v in combined.items():
+                  ku = k.upper()
+                  if is_password_like_key(ku) or is_alias_like_key(ku):
+                      continue
+                  decoded = decode_keystore_candidate(v)
+                  if decoded and is_keystore_magic(decoded):
+                      ks_key, ks_bytes = k, decoded
+                      break
+
+          if ks_bytes is None:
+              # Fallback: any key containing KEYSTORE/JKS/SIGN/KEY whose base64 decodes cleanly
+              for k, v in combined.items():
+                  ku = k.upper()
+                  if is_password_like_key(ku) or is_alias_like_key(ku):
+                      continue
+                  if any(tok in ku for tok in ("KEYSTORE", "JKS", "SIGN", "P12", "KEY")):
+                      decoded = decode_keystore_candidate(v)
+                      if decoded and len(decoded) > 128:
+                          ks_key, ks_bytes = k, decoded
+                          break
+
+          # 2. Resolve passwords
+          store_pass_priority = [
+              "STORE_PASSWORD",
+              "KEYSTORE_PASSWORD",
+              "KEY_STORE_PASSWORD",
+              "RELEASE_STORE_PASSWORD",
+              "ANDROID_STORE_PASSWORD",
+              "SIGNING_STORE_PASSWORD",
+              "UPLOAD_STORE_PASSWORD",
+              "STORE_PASS",
+              "KEYSTORE_PASS",
+              "KEY_STORE_PASS",
+              "JKS_PASSWORD",
+              "SIGNING_PASSWORD",
+              "SIGN_PASSWORD",
+              "SIGN_KEY_PASSWORD",
+              "PASSWORD",
+              "KEY_PASSWORD",
+              "KEY_PASS",
+          ]
+          key_pass_priority = [
+              "KEY_PASSWORD",
+              "KEY_PASS",
+              "RELEASE_KEY_PASSWORD",
+              "ANDROID_KEY_PASSWORD",
+              "SIGNING_KEY_PASSWORD",
+              "UPLOAD_KEY_PASSWORD",
+              "ALIAS_PASSWORD",
+              "PRIVATE_KEY_PASSWORD",
+              "SIGN_KEY_PASSWORD",
+              "SIGN_PASSWORD",
+              "PASSWORD",
+              "STORE_PASSWORD",
+              "KEYSTORE_PASSWORD",
+              "STORE_PASS",
+          ]
+
+          store_pass_key, store_pass = pick_by_names(store_pass_priority)
+          key_pass_key, key_pass = pick_by_names(key_pass_priority)
+
+          if not store_pass:
+              for k, v in combined.items():
+                  ku = k.upper()
+                  if k != ks_key and not is_alias_like_key(ku) and is_password_like_key(ku):
+                      store_pass_key, store_pass = k, v
+                      break
+          if not key_pass and store_pass:
+              key_pass_key, key_pass = store_pass_key, store_pass
+          if not store_pass and key_pass:
+              store_pass_key, store_pass = key_pass_key, key_pass
+
+          if ks_bytes is None or not store_pass or not key_pass:
+              missing = []
+              if ks_bytes is None:
+                  missing.append("keystore binary/base64")
+              if not store_pass:
+                  missing.append("store/key password")
+              print(f"ERROR: Saved signing key setup incomplete (missing: {', '.join(missing)}).")
+              print(f"Visible repository secret names: {sorted(secrets_map.keys())}")
+              print(f"Visible repository variable names: {sorted(vars_map.keys())}")
+              print("Make sure your signing keystore base64 and password are saved in Repository Secrets/Variables (not an unreferenced Environment).")
+              sys.exit(1)
+
+          with open(keystore_path, "wb") as f:
+              f.write(ks_bytes)
+
+          def try_list_keystore(pw):
+              return subprocess.run(
+                  ["keytool", "-list", "-v", "-keystore", keystore_path, "-storepass", pw],
+                  capture_output=True,
+                  text=True,
+              )
+
+          list_proc = try_list_keystore(store_pass)
+          if list_proc.returncode != 0:
+              # Try alternative password candidates (e.g. swapped STORE_PASSWORD/KEY_PASSWORD)
+              alt_candidates = [key_pass] + [
+                  v for k, v in combined.items()
+                  if k not in (ks_key, store_pass_key) and is_password_like_key(k.upper())
+              ]
+              for alt in alt_candidates:
+                  if not alt or alt == store_pass:
+                      continue
+                  probe = try_list_keystore(alt)
+                  if probe.returncode == 0:
+                      store_pass = alt
+                      list_proc = probe
+                      break
+
+          if list_proc.returncode != 0:
+              print(f"ERROR: Failed to open decoded keystore from '{ks_key}' with password from '{store_pass_key}'.")
+              print(list_proc.stderr.strip() or list_proc.stdout.strip())
+              sys.exit(1)
+
+          # Parse aliases & entry types from keytool -list -v
+          aliases = []
+          private_aliases = []
+          current_alias = None
+          for line in list_proc.stdout.splitlines():
+              stripped = line.strip()
+              if stripped.startswith("Alias name:"):
+                  current_alias = stripped.split(":", 1)[1].strip()
+                  aliases.append(current_alias)
+              elif stripped.startswith("Entry type:") and current_alias:
+                  if "PrivateKeyEntry" in stripped or "SecretKeyEntry" in stripped:
+                      private_aliases.append(current_alias)
+
+          alias_priority = [
+              "KEY_ALIAS",
+              "ALIAS",
+              "KEYSTORE_ALIAS",
+              "RELEASE_KEY_ALIAS",
+              "ANDROID_KEY_ALIAS",
+              "SIGNING_KEY_ALIAS",
+              "UPLOAD_KEY_ALIAS",
+              "SIGN_ALIAS",
+              "SIGNING_ALIAS",
+          ]
+          _, desired_alias = pick_by_names(alias_priority)
+          if not desired_alias:
+              for k, v in combined.items():
+                  if is_alias_like_key(k.upper()):
+                      desired_alias = v
+                      break
+
+          if "upload" in private_aliases and (not desired_alias or desired_alias == "upload"):
+              print(f"Loaded saved keystore from '{ks_key}' (using alias 'upload').")
+          else:
+              source_alias = None
+              if desired_alias and desired_alias in private_aliases:
+                  source_alias = desired_alias
+              elif desired_alias and desired_alias in aliases:
+                  source_alias = desired_alias
+              elif private_aliases:
+                  source_alias = private_aliases[0]
+              elif aliases:
+                  source_alias = aliases[0]
+
+              if not source_alias:
+                  print("ERROR: Saved keystore contains no signing key entry.")
+                  sys.exit(1)
+
+              if source_alias != "upload":
+                  cmd = [
+                      "keytool", "-changealias",
+                      "-keystore", keystore_path,
+                      "-storepass", store_pass,
+                      "-keypass", key_pass,
+                      "-alias", source_alias,
+                      "-destalias", "upload",
+                  ]
+                  chg = subprocess.run(cmd, capture_output=True, text=True)
+                  if chg.returncode != 0 and key_pass != store_pass:
+                      # Retry with store_pass in case keystore is PKCS12 single-password
+                      chg2 = subprocess.run([
+                          "keytool", "-changealias",
+                          "-keystore", keystore_path,
+                          "-storepass", store_pass,
+                          "-keypass", store_pass,
+                          "-alias", source_alias,
+                          "-destalias", "upload",
+                      ], capture_output=True, text=True)
+                      if chg2.returncode == 0:
+                          key_pass = store_pass
+                          chg = chg2
+                  if chg.returncode != 0:
+                      print(f"ERROR: Failed to prepare signing alias '{source_alias}'.")
+                      print(chg.stderr.strip() or chg.stdout.strip())
+                      sys.exit(1)
+                  print(f"Loaded saved keystore from '{ks_key}' (normalized alias '{source_alias}' -> 'upload').")
+              else:
+                  print(f"Loaded saved keystore from '{ks_key}' (alias 'upload').")
+
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as envf:
+              envf.write(f"KEYSTORE_PATH={keystore_path}\n")
+              envf.write(f"STORE_PASSWORD={store_pass}\n")
+              envf.write(f"KEY_PASSWORD={key_pass}\n")
+          PY
 
       - name: Build Separate Compressed APKs (arm, arm64, universal)
         run: |
