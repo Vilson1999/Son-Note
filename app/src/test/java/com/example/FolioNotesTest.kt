@@ -401,8 +401,7 @@ class FolioNotesTest {
             gridRows = 3,
             gridColumns = 3,
             materialDesignUiEnabled = false,
-            materialDesignThemeEnabled = false,
-            expandedFolders = setOf("material_design", "grid_view")
+            materialDesignThemeEnabled = false
         )
 
         val json = NoteBackupManager.serializeBackupJson(
@@ -421,7 +420,6 @@ class FolioNotesTest {
         assertEquals(3, restored.gridColumns)
         assertFalse(restored.materialDesignUiEnabled)
         assertFalse(restored.materialDesignThemeEnabled)
-        assertEquals(setOf("material_design", "grid_view"), restored.expandedFolders)
     }
 
     @Test
@@ -451,23 +449,39 @@ class FolioNotesTest {
     }
 
     @Test
-    fun `resolveStorageTreeSegments formats default Downloads and custom SAF tree hierarchies`() {
+    fun `formatStorageLocationPath formats internal and SD card external paths with slashes`() {
         assertEquals(
-            listOf("Internal Storage", "Download", "Son Note"),
-            NoteBackupManager.resolveStorageTreeSegments(null, "")
+            "internal/download/Son Note",
+            NoteBackupManager.formatStorageLocationPath(null, "")
         )
 
         assertEquals(
-            listOf("Internal Storage", "Documents", "Work", "Son Note"),
-            NoteBackupManager.resolveStorageTreeSegments(
-                "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FWork%2FSon%20Note",
+            "internal/download/Son Note",
+            NoteBackupManager.formatStorageLocationPath(
+                "content://com.android.externalstorage.documents/tree/primary%3ADownload%2FSon%20Note",
                 "Son Note"
             )
         )
 
         assertEquals(
-            listOf("Storage (1A2B-3C4D)", "Notes", "Personal"),
-            NoteBackupManager.resolveStorageTreeSegments(
+            "external",
+            NoteBackupManager.formatStorageLocationPath(
+                "content://com.android.externalstorage.documents/tree/1A2B-3C4D%3A",
+                "SD card"
+            )
+        )
+
+        assertEquals(
+            "external/download/Son Note",
+            NoteBackupManager.formatStorageLocationPath(
+                "content://com.android.externalstorage.documents/tree/1A2B-3C4D%3ADownload%2FSon%20Note",
+                "Son Note"
+            )
+        )
+
+        assertEquals(
+            "external/Notes/Personal",
+            NoteBackupManager.formatStorageLocationPath(
                 "content://com.android.externalstorage.documents/tree/1A2B-3C4D%3ANotes%2FPersonal",
                 "Personal"
             )

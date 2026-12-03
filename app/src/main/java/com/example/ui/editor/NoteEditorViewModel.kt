@@ -86,12 +86,7 @@ class NoteEditorViewModel(
             initialValue = emptyList()
         )
 
-    val settingsState: StateFlow<AppSettings> = settingsRepository.settingsFlow
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = AppSettings()
-        )
+    val settingsState: StateFlow<AppSettings> = settingsRepository.settingsState
 
     private var nextLocalKey = 1L
     private var autoSaveJob: Job? = null

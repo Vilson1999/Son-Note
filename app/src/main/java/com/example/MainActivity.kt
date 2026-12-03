@@ -30,7 +30,6 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.data.backup.RestoreResult
 import com.example.data.local.NoteType
-import com.example.data.preferences.AppSettings
 import com.example.ui.editor.NoteEditorScreen
 import com.example.ui.editor.NoteEditorViewModel
 import com.example.ui.notes.NotesListScreen
@@ -77,9 +76,7 @@ class MainActivity : ComponentActivity() {
         val app = application as FolioApplication
 
         setContent {
-            val settings by app.settingsRepository.settingsFlow.collectAsStateWithLifecycle(
-                initialValue = AppSettings()
-            )
+            val settings by app.settingsRepository.settingsState.collectAsStateWithLifecycle()
             val externalRequest by externalOpenRequestFlow.collectAsStateWithLifecycle()
             val lifecycleOwner = LocalLifecycleOwner.current
             val startDestination = remember {

@@ -279,13 +279,7 @@ fun NotesListScreen(
                             )
                         }
                         IconButton(
-                            onClick = {
-                                if (readyState.settings.confirmBeforeDelete) {
-                                    pendingBatchDeleteCount = selectedCount
-                                } else {
-                                    viewModel.deleteSelectedNotes()
-                                }
-                            },
+                            onClick = { pendingBatchDeleteCount = selectedCount },
                             modifier = Modifier.testTag("selection_delete_button")
                         ) {
                             Icon(
@@ -604,13 +598,7 @@ fun NotesListScreen(
                                     onShareClick = { shareNote(entry) },
                                     onSaveClick = { saveNoteFile(entry) },
                                     onPrintClick = { printNote(entry) },
-                                    onDeleteClick = {
-                                        if (state.settings.confirmBeforeDelete) {
-                                            pendingDeleteNote = entry
-                                        } else {
-                                            viewModel.deleteNote(entry.note.id)
-                                        }
-                                    },
+                                    onDeleteClick = { pendingDeleteNote = entry },
                                     modifier = cardModifier
                                 )
                             }

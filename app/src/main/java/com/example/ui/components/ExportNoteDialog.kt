@@ -75,7 +75,10 @@ fun ExportNoteDialog(
     var isProcessing by remember { mutableStateOf(false) }
 
     val singleNote = notes.first()
-    val storageLabel = backupFolderName.ifBlank { NoteBackupManager.DOWNLOADS_DISPLAY_PATH }
+    val storageLabel = NoteBackupManager.formatStorageLocationPath(
+        treeUriString = backupFolderUri,
+        displayName = backupFolderName
+    )
 
     val fallbackSaveLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("*/*")

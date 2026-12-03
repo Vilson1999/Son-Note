@@ -13,8 +13,11 @@ import com.example.data.preferences.SortOrder
 import com.example.data.preferences.ThemeMode
 import com.example.data.preferences.ViewMode
 import com.example.data.repository.NotesRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,12 +56,13 @@ class NotesListViewModel(
     private val backupManager: NoteBackupManager? = null
 ) : ViewModel() {
 
+    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val selectedNoteIds = MutableStateFlow<Set<Long>>(emptySet())
     private val isRefreshing = MutableStateFlow(false)
     private val _refreshMessages = MutableSharedFlow<String>(extraBufferCapacity = 2)
     val refreshMessages: SharedFlow<String> = _refreshMessages.asSharedFlow()
 
-    private val filteredNotesFlow = settingsRepository.settingsFlow
+    private val filteredNotesFlow = settingsRepository.settingsState
         .map { it.sortOrder }
         .distinctUntilChanged()
         .flatMapLatest { sortOrder ->
@@ -68,7 +72,7 @@ class NotesListViewModel(
     val uiState: StateFlow<NotesListUiState> = combine(
         filteredNotesFlow,
         notesRepository.allNotesFlow,
-        settingsRepository.settingsFlow,
+        settingsRepository.settingsState,
         selectedNoteIds,
         notesRepository.allTagsFlow,
         isRefreshing
@@ -132,21 +136,30 @@ class NotesListViewModel(
             ThemeMode.LIGHT -> ThemeMode.DARK
             ThemeMode.DARK -> ThemeMode.SYSTEM
         }
-        viewModelScope.launch {
-            settingsRepository.setThemeMode(nextMode)
+        val job = persistScope.launch {
+            withContext(NonCancellable) {
+                settingsRepository.setThemeMode(nextMode)
+            }
         }
+        backupManager?.trackPendingSave(job)
     }
 
     fun toggleViewMode(current: ViewMode) {
-        viewModelScope.launch {
-            settingsRepository.toggleViewMode(current)
+        val job = persistScope.launch {
+            withContext(NonCancellable) {
+                settingsRepository.toggleViewMode(current)
+            }
         }
+        backupManager?.trackPendingSave(job)
     }
 
     fun updateSortOrder(order: SortOrder) {
-        viewModelScope.launch {
-            settingsRepository.setSortOrder(order)
+        val job = persistScope.launch {
+            withContext(NonCancellable) {
+                settingsRepository.setSortOrder(order)
+            }
         }
+        backupManager?.trackPendingSave(job)
     }
 
     fun togglePin(noteId: Long, currentlyPinned: Boolean) {

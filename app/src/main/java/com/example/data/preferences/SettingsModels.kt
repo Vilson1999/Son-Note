@@ -18,11 +18,6 @@ enum class SortOrder(val label: String) {
     TITLE_ASC("Title A–Z")
 }
 
-enum class HeadingSize(val label: String) {
-    LARGE("Large"),
-    EXTRA_LARGE("Extra Large")
-}
-
 enum class NoteFilterType(val label: String) {
     ALL("All"),
     NOTES("Notes"),
@@ -34,30 +29,14 @@ const val DEFAULT_GRID_COLUMNS = 2
 val AVAILABLE_GRID_ROWS = listOf(1, 2, 3, 4, 5)
 val AVAILABLE_GRID_COLUMNS = listOf(1, 2, 3, 4)
 
-enum class SettingFolder(val key: String) {
-    MATERIAL_DESIGN("material_design"),
-    GRID_VIEW("grid_view"),
-    BACKUP_STORAGE("backup_storage")
-}
-
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val viewMode: ViewMode = ViewMode.LIST,
     val sortOrder: SortOrder = SortOrder.UPDATED_DESC,
-    val showTagsOnCards: Boolean = true,
-    val showChecklistPreview: Boolean = true,
-    val headingSize: HeadingSize = HeadingSize.EXTRA_LARGE,
     val gridRows: Int = DEFAULT_GRID_ROWS,
     val gridColumns: Int = DEFAULT_GRID_COLUMNS,
-    val confirmBeforeDelete: Boolean = true,
-    val strikeThroughCompleted: Boolean = true,
     val materialDesignUiEnabled: Boolean = true,
     val materialDesignThemeEnabled: Boolean = true,
     val backupFolderUri: String? = null,
-    val backupFolderName: String = "",
-    val expandedFolders: Set<String> = setOf(
-        SettingFolder.MATERIAL_DESIGN.key,
-        SettingFolder.GRID_VIEW.key,
-        SettingFolder.BACKUP_STORAGE.key
-    )
+    val backupFolderName: String = ""
 )

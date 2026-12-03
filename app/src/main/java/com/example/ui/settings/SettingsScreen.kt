@@ -31,13 +31,11 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material.icons.outlined.CreateNewFolder
-import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Widgets
@@ -88,8 +86,6 @@ import com.example.R
 import com.example.data.backup.NoteBackupManager
 import com.example.data.preferences.AVAILABLE_GRID_COLUMNS
 import com.example.data.preferences.AVAILABLE_GRID_ROWS
-import com.example.data.preferences.DEFAULT_GRID_COLUMNS
-import com.example.data.preferences.DEFAULT_GRID_ROWS
 import com.example.ui.components.MaterialAppBackground
 import com.example.ui.theme.NewsreaderFontFamily
 
@@ -202,7 +198,6 @@ fun SettingsScreen(
                                     Icons.Outlined.Widgets
                                 },
                                 title = "Material Design UI",
-                                subtitle = "Material 3 icons, layout, folders & layered background",
                                 checked = settings.materialDesignUiEnabled,
                                 onCheckedChange = viewModel::setMaterialDesignUiEnabled,
                                 materialUiEnabled = materialUiEnabled,
@@ -218,7 +213,6 @@ fun SettingsScreen(
                                     Icons.Outlined.Palette
                                 },
                                 title = "Material Design Theming",
-                                subtitle = "Material You dynamic colors & M3 tonal palette",
                                 checked = settings.materialDesignThemeEnabled,
                                 onCheckedChange = viewModel::setMaterialDesignThemeEnabled,
                                 materialUiEnabled = materialUiEnabled,
@@ -234,7 +228,6 @@ fun SettingsScreen(
                         ) {
                             NumberCountSelectorRow(
                                 title = "Columns",
-                                subtitle = "Notes columns across grid view (default $DEFAULT_GRID_COLUMNS)",
                                 options = AVAILABLE_GRID_COLUMNS,
                                 selected = settings.gridColumns,
                                 onSelect = viewModel::setGridColumns,
@@ -246,7 +239,6 @@ fun SettingsScreen(
 
                             NumberCountSelectorRow(
                                 title = "Rows",
-                                subtitle = "Notes rows shown in grid view (default $DEFAULT_GRID_ROWS)",
                                 options = AVAILABLE_GRID_ROWS,
                                 selected = settings.gridRows,
                                 onSelect = viewModel::setGridRows,
@@ -255,25 +247,25 @@ fun SettingsScreen(
                             )
                         }
 
-                        // Direct Settings Card 3: Download Location (no hint text, storage location tree)
+                        // Direct Settings Card 3: Select Location (flat slash-separated path)
                         val isCustomFolder = !settings.backupFolderUri.isNullOrBlank()
-                        val storageTreeNodes = remember(
+                        val formattedLocationPath = remember(
                             settings.backupFolderUri,
                             settings.backupFolderName
                         ) {
-                            NoteBackupManager.resolveStorageTreeSegments(
+                            NoteBackupManager.formatStorageLocationPath(
                                 treeUriString = settings.backupFolderUri,
                                 displayName = settings.backupFolderName
                             )
                         }
 
                         SettingsSectionCard(
-                            title = "Download Location",
+                            title = "Select Location",
                             materialUiEnabled = materialUiEnabled,
                             testTag = "section_storage"
                         ) {
-                            StorageLocationTree(
-                                nodes = storageTreeNodes,
+                            StorageLocationRow(
+                                pathText = formattedLocationPath,
                                 materialUiEnabled = materialUiEnabled,
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -360,8 +352,8 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun StorageLocationTree(
-    nodes: List<String>,
+private fun StorageLocationRow(
+    pathText: String,
     materialUiEnabled: Boolean,
     modifier: Modifier = Modifier
 ) {
@@ -373,67 +365,36 @@ private fun StorageLocationTree(
             MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
         },
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier.testTag("storage_location_tree")
+        modifier = modifier
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            nodes.forEachIndexed { index, folderName ->
-                val isLeaf = index == nodes.lastIndex
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = (index * 16).dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (index > 0) {
-                        Text(
-                            text = "└─",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.outline
-                        )
-                    }
-                    Icon(
-                        imageVector = when {
-                            isLeaf -> Icons.Filled.FolderOpen
-                            materialUiEnabled -> Icons.Filled.Folder
-                            else -> Icons.Outlined.Folder
-                        },
-                        contentDescription = null,
-                        tint = if (isLeaf) {
-                            if (materialUiEnabled) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.secondary
-                            }
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = folderName,
-                        style = if (isLeaf) {
-                            MaterialTheme.typography.titleSmall
-                        } else {
-                            MaterialTheme.typography.bodyMedium
-                        },
-                        fontWeight = if (isLeaf) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (isLeaf) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = if (isLeaf) Modifier.testTag("storage_active_location") else Modifier
-                    )
-                }
-            }
+            Icon(
+                imageVector = Icons.Filled.FolderOpen,
+                contentDescription = null,
+                tint = if (materialUiEnabled) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.secondary
+                },
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = pathText,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("storage_active_location")
+            )
         }
     }
 }
@@ -495,7 +456,6 @@ private fun SettingsSectionCard(
 private fun MaterialToggleRow(
     icon: ImageVector,
     title: String,
-    subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     materialUiEnabled: Boolean,
@@ -504,7 +464,7 @@ private fun MaterialToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = 52.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable { onCheckedChange(!checked) }
             .padding(vertical = 6.dp, horizontal = 4.dp),
@@ -542,19 +502,13 @@ private fun MaterialToggleRow(
             }
         }
 
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
 
         Switch(
             checked = checked,
@@ -659,7 +613,6 @@ private fun SettingsAppFooter(materialUiEnabled: Boolean) {
 @Composable
 private fun NumberCountSelectorRow(
     title: String,
-    subtitle: String,
     options: List<Int>,
     selected: Int,
     onSelect: (Int) -> Unit,
@@ -670,18 +623,12 @@ private fun NumberCountSelectorRow(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
         if (materialUiEnabled) {
             SingleChoiceSegmentedButtonRow(
                 modifier = Modifier.fillMaxWidth()

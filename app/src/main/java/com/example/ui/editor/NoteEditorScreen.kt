@@ -116,7 +116,6 @@ import com.example.data.local.NoteTextAlignment
 import com.example.data.local.NoteType
 import com.example.data.local.NoteWithItems
 import com.example.data.local.ORIGINAL_NOTE_TEXT_SIZE_SP
-import com.example.data.preferences.HeadingSize
 import com.example.data.preferences.ThemeMode
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.ExportNoteDialog
@@ -322,7 +321,7 @@ fun NoteEditorScreen(
                             uiState.textSizeSp
                         }
                         val defaultTargetSp = when (activeTextTarget) {
-                            EditorTextTarget.HEADING -> if (settings.headingSize == HeadingSize.EXTRA_LARGE) 34 else 29
+                            EditorTextTarget.HEADING -> 34
                             EditorTextTarget.BODY -> DEFAULT_NOTE_TEXT_SIZE_SP
                         }
                         val targetLabel = when {
@@ -589,11 +588,7 @@ fun NoteEditorScreen(
                                 },
                                 onClick = {
                                     overflowExpanded = false
-                                    if (settings.confirmBeforeDelete) {
-                                        showDeleteConfirm = true
-                                    } else {
-                                        viewModel.deleteCurrentNote(onNavigateBack)
-                                    }
+                                    showDeleteConfirm = true
                                 },
                                 modifier = Modifier.testTag("editor_menu_delete")
                             )
@@ -653,7 +648,7 @@ fun NoteEditorScreen(
                         .align(Alignment.TopCenter)
                 ) {
                     // Big Heading Text Input
-                    val defaultHeadingSp = if (settings.headingSize == HeadingSize.EXTRA_LARGE) 34 else 29
+                    val defaultHeadingSp = 34
                     val effectiveHeadingSp = if (uiState.headingTextSizeSp > 0) {
                         uiState.headingTextSizeSp
                     } else {
@@ -787,7 +782,6 @@ fun NoteEditorScreen(
                                         item = item,
                                         textSizeSp = effectiveTickSp,
                                         textAlign = composeTextAlign,
-                                        strikeThroughCompleted = settings.strikeThroughCompleted,
                                         shouldFocus = uiState.focusNewItemKey == item.localKey,
                                         onFocusConsumed = viewModel::consumeFocusNewItemKey,
                                         onFocused = { activeTextTarget = EditorTextTarget.BODY },
@@ -888,7 +882,6 @@ fun NoteEditorScreen(
                                             item = item,
                                             textSizeSp = effectiveTickSp,
                                             textAlign = composeTextAlign,
-                                            strikeThroughCompleted = settings.strikeThroughCompleted,
                                             shouldFocus = uiState.focusNewItemKey == item.localKey,
                                             onFocusConsumed = viewModel::consumeFocusNewItemKey,
                                             onFocused = { activeTextTarget = EditorTextTarget.BODY },
@@ -962,7 +955,6 @@ private fun ChecklistEditorRow(
     item: EditableChecklistItem,
     textSizeSp: Int,
     textAlign: TextAlign,
-    strikeThroughCompleted: Boolean,
     shouldFocus: Boolean,
     onFocusConsumed: () -> Unit,
     onFocused: () -> Unit,
@@ -1057,7 +1049,7 @@ private fun ChecklistEditorRow(
                     } else {
                         MaterialTheme.colorScheme.onBackground
                     },
-                    textDecoration = if (item.isChecked && strikeThroughCompleted) {
+                    textDecoration = if (item.isChecked) {
                         TextDecoration.LineThrough
                     } else {
                         TextDecoration.None

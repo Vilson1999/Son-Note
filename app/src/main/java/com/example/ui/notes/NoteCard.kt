@@ -319,7 +319,7 @@ fun NoteCard(
                                     )
                                 }
                             }
-                        } else if (settings.showChecklistPreview) {
+                        } else {
                             val sorted = noteWithItems.sortedItems
                             if (sorted.isNotEmpty()) {
                                 val checkboxPx = with(density) { 15.dp.roundToPx() }
@@ -420,7 +420,6 @@ fun NoteCard(
                                         visiblePairs.forEach { (item, itemMaxLines) ->
                                             ChecklistPreviewRow(
                                                 item = item,
-                                                strikeThrough = settings.strikeThroughCompleted,
                                                 maxLines = itemMaxLines
                                             )
                                         }
@@ -445,7 +444,7 @@ fun NoteCard(
                 NoteCardFooter(
                     updatedAt = note.updatedAt,
                     noteTags = noteTags,
-                    showTags = settings.showTagsOnCards && noteTags.isNotEmpty(),
+                    showTags = noteTags.isNotEmpty(),
                     isGrid = true,
                     isCompactGrid = isCompactGrid,
                     isDark = isDark
@@ -480,7 +479,7 @@ fun NoteCard(
                     NoteCardFooter(
                         updatedAt = note.updatedAt,
                         noteTags = noteTags,
-                        showTags = settings.showTagsOnCards && noteTags.isNotEmpty(),
+                        showTags = noteTags.isNotEmpty(),
                         isGrid = false,
                         isCompactGrid = false,
                         isDark = isDark
@@ -824,7 +823,6 @@ private fun NoteCardFooter(
 @Composable
 private fun ChecklistPreviewRow(
     item: ChecklistItemEntity,
-    strikeThrough: Boolean,
     maxLines: Int = 1
 ) {
     // Non-clickable preview row so tapping anywhere on the card opens the note
@@ -870,7 +868,7 @@ private fun ChecklistPreviewRow(
         Text(
             text = item.text,
             style = MaterialTheme.typography.bodySmall.copy(
-                textDecoration = if (item.isChecked && strikeThrough) {
+                textDecoration = if (item.isChecked) {
                     TextDecoration.LineThrough
                 } else {
                     TextDecoration.None

@@ -32,10 +32,10 @@ class FolioApplication : Application() {
 
     fun flushAllChangesOnExit() {
         runBlocking(Dispatchers.IO) {
-            withTimeoutOrNull(450L) {
+            withTimeoutOrNull(1800L) {
                 backupManager.awaitPendingLocalFlushes()
+                backupManager.performAutoBackupIfEnabled()
             }
         }
-        backupManager.triggerAutoBackupAsync()
     }
 }

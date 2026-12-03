@@ -101,7 +101,7 @@ class NoteBackupManager(
         const val BACKUP_FILE_NAME = "son_note_backup.json"
         const val BACKUP_MIME_TYPE = "application/json"
         const val DOWNLOADS_FOLDER_NAME = "Son Note"
-        const val DOWNLOADS_DISPLAY_PATH = "Download/Son Note"
+        const val DOWNLOADS_DISPLAY_PATH = "internal/download/$DOWNLOADS_FOLDER_NAME"
 
         fun serializeBackupJson(
             notes: List<NoteWithItems>,
@@ -125,7 +125,6 @@ class NoteBackupManager(
                     put("gridColumns", settings.gridColumns)
                     put("materialDesignUiEnabled", settings.materialDesignUiEnabled)
                     put("materialDesignThemeEnabled", settings.materialDesignThemeEnabled)
-                    put("expandedFolders", JSONArray(settings.expandedFolders.toList()))
                 }
                 root.put("settings", settingsObj)
             }
@@ -269,14 +268,6 @@ class NoteBackupManager(
 
             val parsedSettings = root.optJSONObject("settings")?.let { sObj ->
                 val defaults = AppSettings()
-                val expandedSet = mutableSetOf<String>()
-                val expandedArray = sObj.optJSONArray("expandedFolders")
-                if (expandedArray != null) {
-                    for (idx in 0 until expandedArray.length()) {
-                        val key = expandedArray.optString(idx, "").trim()
-                        if (key.isNotEmpty()) expandedSet.add(key)
-                    }
-                }
                 AppSettings(
                     themeMode = runCatching {
                         ThemeMode.valueOf(sObj.optString("themeMode", defaults.themeMode.name))
@@ -290,8 +281,7 @@ class NoteBackupManager(
                     gridRows = sObj.optInt("gridRows", DEFAULT_GRID_ROWS).coerceIn(1, 5),
                     gridColumns = sObj.optInt("gridColumns", DEFAULT_GRID_COLUMNS).coerceIn(1, 4),
                     materialDesignUiEnabled = sObj.optBoolean("materialDesignUiEnabled", true),
-                    materialDesignThemeEnabled = sObj.optBoolean("materialDesignThemeEnabled", true),
-                    expandedFolders = if (expandedArray != null) expandedSet else defaults.expandedFolders
+                    materialDesignThemeEnabled = sObj.optBoolean("materialDesignThemeEnabled", true)
                 )
             }
 
@@ -408,12 +398,24 @@ class NoteBackupManager(
             }
         }
 
-        fun resolveStorageTreeSegments(
+        private fun normalizeRelPathSegments(rawRelPath: String): List<String> {
+            return rawRelPath.split('/').mapNotNull { part ->
+                val clean = part.trim()
+                when {
+                    clean.isEmpty() -> null
+                    clean.equals("Download", ignoreCase = true) ||
+                        clean.equals("Downloads", ignoreCase = true) -> "download"
+                    else -> clean
+                }
+            }
+        }
+
+        fun formatStorageLocationPath(
             treeUriString: String?,
-            displayName: String
-        ): List<String> {
+            displayName: String = ""
+        ): String {
             if (treeUriString.isNullOrBlank()) {
-                return listOf("Internal Storage", "Download", DOWNLOADS_FOLDER_NAME)
+                return DOWNLOADS_DISPLAY_PATH
             }
 
             val parsedUri = runCatching { Uri.parse(treeUriString) }.getOrNull()
@@ -426,41 +428,76 @@ class NoteBackupManager(
             }
 
             if (!treeDocId.isNullOrBlank()) {
-                val decoded = Uri.decode(treeDocId)
+                val decoded = Uri.decode(treeDocId).trim()
                 if (':' in decoded) {
                     val volume = decoded.substringBefore(':').trim()
                     val relPath = decoded.substringAfter(':', "").trim('/')
-                    val rootNode = when {
-                        volume.equals("primary", ignoreCase = true) -> "Internal Storage"
-                        volume.equals("home", ignoreCase = true) -> "Internal Storage"
-                        volume.equals("downloads", ignoreCase = true) -> "Downloads"
-                        volume.isNotEmpty() -> "Storage ($volume)"
-                        else -> "Storage"
-                    }
-                    val segments = mutableListOf(rootNode)
-                    if (volume.equals("home", ignoreCase = true)) {
-                        segments.add("Documents")
-                    }
-                    if (relPath.isNotEmpty()) {
-                        relPath.split('/').mapNotNullTo(segments) { part ->
-                            part.trim().takeIf { it.isNotEmpty() }
-                        }
-                    } else if (displayName.isNotBlank() &&
-                        !displayName.equals(rootNode, ignoreCase = true)
+
+                    if (volume.equals("raw", ignoreCase = true) ||
+                        relPath.startsWith("storage/", ignoreCase = true)
                     ) {
-                        segments.add(displayName.trim())
+                        val rawParts = relPath.split('/').filter { it.isNotBlank() }
+                        if (rawParts.size >= 3 && rawParts[0].equals("storage", ignoreCase = true)) {
+                            return if (rawParts[1].equals("emulated", ignoreCase = true)) {
+                                val sub = normalizeRelPathSegments(rawParts.drop(3).joinToString("/"))
+                                (listOf("internal") + sub).joinToString("/")
+                            } else {
+                                val sub = normalizeRelPathSegments(rawParts.drop(2).joinToString("/"))
+                                (listOf("external") + sub).joinToString("/")
+                            }
+                        }
                     }
-                    return segments
+
+                    val isInternalVolume = volume.equals("primary", ignoreCase = true) ||
+                        volume.equals("home", ignoreCase = true) ||
+                        volume.equals("downloads", ignoreCase = true) ||
+                        volume.startsWith("emulated", ignoreCase = true)
+
+                    val rootLabel = if (isInternalVolume) "internal" else "external"
+                    val parts = mutableListOf(rootLabel)
+                    if (volume.equals("home", ignoreCase = true)) {
+                        parts.add("Documents")
+                    } else if (volume.equals("downloads", ignoreCase = true)) {
+                        parts.add("download")
+                    }
+
+                    val subParts = normalizeRelPathSegments(relPath)
+                    if (subParts.isNotEmpty()) {
+                        parts.addAll(subParts)
+                    } else if (
+                        !isInternalVolume &&
+                        displayName.isNotBlank() &&
+                        !displayName.equals(volume, ignoreCase = true) &&
+                        !displayName.contains("sd", ignoreCase = true) &&
+                        !displayName.contains("external", ignoreCase = true) &&
+                        !displayName.contains("usb", ignoreCase = true)
+                    ) {
+                        parts.addAll(normalizeRelPathSegments(displayName))
+                    }
+                    return parts.joinToString("/")
+                }
+
+                if (decoded.equals("downloads", ignoreCase = true) ||
+                    decoded.startsWith("msd:", ignoreCase = true) ||
+                    decoded.startsWith("msf:", ignoreCase = true)
+                ) {
+                    return if (displayName.isNotBlank()) {
+                        "internal/download/${displayName.trim()}"
+                    } else {
+                        "internal/download"
+                    }
                 }
             }
 
-            val fallbackParts = displayName
-                .split('/')
-                .mapNotNull { part -> part.trim().takeIf { it.isNotEmpty() } }
-            return if (fallbackParts.isNotEmpty()) {
-                listOf("Storage") + fallbackParts
-            } else {
-                listOf("Storage", "Selected Folder")
+            val cleanDisplay = displayName.trim().trim('/')
+            if (cleanDisplay.isBlank()) return "external"
+            val fallbackParts = normalizeRelPathSegments(cleanDisplay)
+            return when {
+                fallbackParts.firstOrNull().equals("internal", ignoreCase = true) ||
+                    fallbackParts.firstOrNull().equals("external", ignoreCase = true) -> {
+                    fallbackParts.joinToString("/")
+                }
+                else -> (listOf("external") + fallbackParts).joinToString("/")
             }
         }
     }

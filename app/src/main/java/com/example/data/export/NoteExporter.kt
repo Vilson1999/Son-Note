@@ -779,7 +779,10 @@ class NoteExporter(private val context: Context) {
                     stream.write(bytes)
                     stream.flush()
                 } ?: error("Unable to write $fileName.")
-                backupFolderName.ifBlank { "Selected Folder" }
+                NoteBackupManager.formatStorageLocationPath(
+                    treeUriString = backupFolderUri,
+                    displayName = backupFolderName
+                )
             } else {
                 writeDownloadsFile(
                     context = context,
