@@ -407,6 +407,62 @@ class NoteBackupManager(
                 )
             }
         }
+
+        fun resolveStorageTreeSegments(
+            treeUriString: String?,
+            displayName: String
+        ): List<String> {
+            if (treeUriString.isNullOrBlank()) {
+                return listOf("Internal Storage", "Download", DOWNLOADS_FOLDER_NAME)
+            }
+
+            val parsedUri = runCatching { Uri.parse(treeUriString) }.getOrNull()
+            val treeDocId = parsedUri?.let { uri ->
+                runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
+                    ?: uri.pathSegments
+                        .dropWhile { it != "tree" }
+                        .drop(1)
+                        .firstOrNull()
+            }
+
+            if (!treeDocId.isNullOrBlank()) {
+                val decoded = Uri.decode(treeDocId)
+                if (':' in decoded) {
+                    val volume = decoded.substringBefore(':').trim()
+                    val relPath = decoded.substringAfter(':', "").trim('/')
+                    val rootNode = when {
+                        volume.equals("primary", ignoreCase = true) -> "Internal Storage"
+                        volume.equals("home", ignoreCase = true) -> "Internal Storage"
+                        volume.equals("downloads", ignoreCase = true) -> "Downloads"
+                        volume.isNotEmpty() -> "Storage ($volume)"
+                        else -> "Storage"
+                    }
+                    val segments = mutableListOf(rootNode)
+                    if (volume.equals("home", ignoreCase = true)) {
+                        segments.add("Documents")
+                    }
+                    if (relPath.isNotEmpty()) {
+                        relPath.split('/').mapNotNullTo(segments) { part ->
+                            part.trim().takeIf { it.isNotEmpty() }
+                        }
+                    } else if (displayName.isNotBlank() &&
+                        !displayName.equals(rootNode, ignoreCase = true)
+                    ) {
+                        segments.add(displayName.trim())
+                    }
+                    return segments
+                }
+            }
+
+            val fallbackParts = displayName
+                .split('/')
+                .mapNotNull { part -> part.trim().takeIf { it.isNotEmpty() } }
+            return if (fallbackParts.isNotEmpty()) {
+                listOf("Storage") + fallbackParts
+            } else {
+                listOf("Storage", "Selected Folder")
+            }
+        }
     }
 
     fun resolveTreeDisplayName(treeUri: Uri): String {

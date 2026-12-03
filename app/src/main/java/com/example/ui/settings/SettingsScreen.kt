@@ -2,12 +2,6 @@ package com.example.ui.settings
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -34,14 +28,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Widgets
@@ -75,10 +66,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -99,7 +90,6 @@ import com.example.data.preferences.AVAILABLE_GRID_COLUMNS
 import com.example.data.preferences.AVAILABLE_GRID_ROWS
 import com.example.data.preferences.DEFAULT_GRID_COLUMNS
 import com.example.data.preferences.DEFAULT_GRID_ROWS
-import com.example.data.preferences.SettingFolder
 import com.example.ui.components.MaterialAppBackground
 import com.example.ui.theme.NewsreaderFontFamily
 
@@ -199,31 +189,11 @@ fun SettingsScreen(
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        // Folder 1: Material Design UI & Theming
-                        val materialSummary = when {
-                            settings.materialDesignUiEnabled && settings.materialDesignThemeEnabled ->
-                                "Material 3 UI & Theming active"
-                            settings.materialDesignUiEnabled ->
-                                "Material 3 UI only"
-                            settings.materialDesignThemeEnabled ->
-                                "Material 3 Theming only"
-                            else ->
-                                "Classic Linen & Ink"
-                        }
-
-                        SettingFolderCard(
+                        // Direct Settings Card 1: Material Design toggles
+                        SettingsSectionCard(
                             title = "Material Design",
-                            subtitle = materialSummary,
-                            expanded = SettingFolder.MATERIAL_DESIGN.key in settings.expandedFolders,
-                            onToggle = { viewModel.toggleFolder(SettingFolder.MATERIAL_DESIGN.key) },
                             materialUiEnabled = materialUiEnabled,
-                            collapsedIcon = if (materialUiEnabled) {
-                                Icons.Filled.AutoAwesome
-                            } else {
-                                Icons.Outlined.Palette
-                            },
-                            expandedIcon = Icons.Filled.AutoAwesome,
-                            testTag = "folder_material_design"
+                            testTag = "section_material_design"
                         ) {
                             MaterialToggleRow(
                                 icon = if (materialUiEnabled) {
@@ -256,16 +226,11 @@ fun SettingsScreen(
                             )
                         }
 
-                        // Folder 2: Grid View Layout
-                        SettingFolderCard(
+                        // Direct Settings Card 2: Grid Layout (Columns above Rows)
+                        SettingsSectionCard(
                             title = "Grid View",
-                            subtitle = "${settings.gridColumns} columns × ${settings.gridRows} rows",
-                            expanded = SettingFolder.GRID_VIEW.key in settings.expandedFolders,
-                            onToggle = { viewModel.toggleFolder(SettingFolder.GRID_VIEW.key) },
                             materialUiEnabled = materialUiEnabled,
-                            collapsedIcon = if (materialUiEnabled) Icons.Filled.GridView else Icons.Outlined.Folder,
-                            expandedIcon = if (materialUiEnabled) Icons.Filled.GridView else Icons.Filled.FolderOpen,
-                            testTag = "folder_grid_view"
+                            testTag = "section_grid_view"
                         ) {
                             NumberCountSelectorRow(
                                 title = "Columns",
@@ -290,62 +255,28 @@ fun SettingsScreen(
                             )
                         }
 
-                        // Folder 3: Select Storage (where text files are saved & auto-scanned at startup)
+                        // Direct Settings Card 3: Download Location (no hint text, storage location tree)
                         val isCustomFolder = !settings.backupFolderUri.isNullOrBlank()
-                        val activeLocation = settings.backupFolderName
-                            .ifBlank { NoteBackupManager.DOWNLOADS_DISPLAY_PATH }
-
-                        SettingFolderCard(
-                            title = "Select Storage",
-                            subtitle = "Text files: $activeLocation",
-                            expanded = SettingFolder.BACKUP_STORAGE.key in settings.expandedFolders,
-                            onToggle = { viewModel.toggleFolder(SettingFolder.BACKUP_STORAGE.key) },
-                            materialUiEnabled = materialUiEnabled,
-                            collapsedIcon = if (materialUiEnabled) Icons.Filled.Folder else Icons.Outlined.Folder,
-                            expandedIcon = Icons.Filled.FolderOpen,
-                            testTag = "folder_storage"
+                        val storageTreeNodes = remember(
+                            settings.backupFolderUri,
+                            settings.backupFolderName
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(if (materialUiEnabled) 16.dp else 14.dp),
-                                color = if (materialUiEnabled) {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                                },
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            NoteBackupManager.resolveStorageTreeSegments(
+                                treeUriString = settings.backupFolderUri,
+                                displayName = settings.backupFolderName
+                            )
+                        }
+
+                        SettingsSectionCard(
+                            title = "Download Location",
+                            materialUiEnabled = materialUiEnabled,
+                            testTag = "section_storage"
+                        ) {
+                            StorageLocationTree(
+                                nodes = storageTreeNodes,
+                                materialUiEnabled = materialUiEnabled,
                                 modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = "Text Files Folder (Auto-scanned at startup)",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = activeLocation,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.testTag("storage_active_location")
-                                    )
-                                    Text(
-                                        text = if (isCustomFolder) {
-                                            "Previous notes in this folder auto-load on launch and changes save as .txt files."
-                                        } else {
-                                            "Default: Son Note folder inside Download (auto-scanned on launch)."
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
+                            )
 
                             if (materialUiEnabled) {
                                 FilledTonalButton(
@@ -413,23 +344,8 @@ fun SettingsScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Use ${NoteBackupManager.DOWNLOADS_DISPLAY_PATH}")
+                                    Text(NoteBackupManager.DOWNLOADS_DISPLAY_PATH)
                                 }
-                            }
-
-                            uiState.backupMessage?.let { message ->
-                                Text(
-                                    text = message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (materialUiEnabled) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.secondary
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("storage_status_message")
-                                )
                             }
                         }
 
@@ -439,6 +355,138 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun StorageLocationTree(
+    nodes: List<String>,
+    materialUiEnabled: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(if (materialUiEnabled) 16.dp else 14.dp),
+        color = if (materialUiEnabled) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        },
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.testTag("storage_location_tree")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            nodes.forEachIndexed { index, folderName ->
+                val isLeaf = index == nodes.lastIndex
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = (index * 16).dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (index > 0) {
+                        Text(
+                            text = "└─",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                    }
+                    Icon(
+                        imageVector = when {
+                            isLeaf -> Icons.Filled.FolderOpen
+                            materialUiEnabled -> Icons.Filled.Folder
+                            else -> Icons.Outlined.Folder
+                        },
+                        contentDescription = null,
+                        tint = if (isLeaf) {
+                            if (materialUiEnabled) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.secondary
+                            }
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = folderName,
+                        style = if (isLeaf) {
+                            MaterialTheme.typography.titleSmall
+                        } else {
+                            MaterialTheme.typography.bodyMedium
+                        },
+                        fontWeight = if (isLeaf) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (isLeaf) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (isLeaf) Modifier.testTag("storage_active_location") else Modifier
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionCard(
+    title: String,
+    materialUiEnabled: Boolean,
+    testTag: String,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val containerShape = RoundedCornerShape(if (materialUiEnabled) 24.dp else 20.dp)
+    val cardContent: @Composable () -> Unit = {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            content()
+        }
+    }
+
+    if (materialUiEnabled) {
+        ElevatedCard(
+            shape = containerShape,
+            colors = CardDefaults.elevatedCardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer
+            ),
+            elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(testTag)
+        ) {
+            cardContent()
+        }
+    } else {
+        Surface(
+            shape = containerShape,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            tonalElevation = 1.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(testTag)
+        ) {
+            cardContent()
         }
     }
 }
@@ -714,138 +762,3 @@ private fun NumberCountSelectorRow(
     }
 }
 
-@Composable
-private fun SettingFolderCard(
-    title: String,
-    subtitle: String,
-    expanded: Boolean,
-    onToggle: () -> Unit,
-    materialUiEnabled: Boolean,
-    collapsedIcon: ImageVector,
-    expandedIcon: ImageVector,
-    testTag: String,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    val rotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        label = "folderChevron"
-    )
-
-    val containerShape = RoundedCornerShape(if (materialUiEnabled) 24.dp else 20.dp)
-    val folderHeaderContent: @Composable () -> Unit = {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(containerShape)
-                    .clickable(onClick = onToggle)
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(if (materialUiEnabled) 14.dp else 12.dp),
-                    color = if (expanded) {
-                        if (materialUiEnabled) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        }
-                    } else {
-                        if (materialUiEnabled) {
-                            MaterialTheme.colorScheme.surfaceContainerHighest
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        }
-                    },
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (expanded) expandedIcon else collapsedIcon,
-                            contentDescription = null,
-                            tint = if (expanded) {
-                                if (materialUiEnabled) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                }
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                Icon(
-                    imageVector = Icons.Filled.ExpandMore,
-                    contentDescription = if (expanded) "Collapse folder" else "Expand folder",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.rotate(rotation)
-                )
-            }
-
-            AnimatedVisibility(
-                visible = expanded,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    content = content
-                )
-            }
-        }
-    }
-
-    if (materialUiEnabled) {
-        ElevatedCard(
-            shape = containerShape,
-            colors = CardDefaults.elevatedCardColors(
-                containerColor = if (expanded) {
-                    MaterialTheme.colorScheme.surfaceContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerLow
-                }
-            ),
-            elevation = CardDefaults.elevatedCardElevation(
-                defaultElevation = if (expanded) 3.dp else 1.dp
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag(testTag)
-        ) {
-            folderHeaderContent()
-        }
-    } else {
-        Surface(
-            shape = containerShape,
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            tonalElevation = 1.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag(testTag)
-        ) {
-            folderHeaderContent()
-        }
-    }
-}

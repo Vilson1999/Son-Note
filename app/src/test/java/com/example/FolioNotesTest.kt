@@ -449,4 +449,28 @@ class FolioNotesTest {
         assertEquals("Meeting Notes", allNotes.first().note.title)
         freshDb.close()
     }
+
+    @Test
+    fun `resolveStorageTreeSegments formats default Downloads and custom SAF tree hierarchies`() {
+        assertEquals(
+            listOf("Internal Storage", "Download", "Son Note"),
+            NoteBackupManager.resolveStorageTreeSegments(null, "")
+        )
+
+        assertEquals(
+            listOf("Internal Storage", "Documents", "Work", "Son Note"),
+            NoteBackupManager.resolveStorageTreeSegments(
+                "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FWork%2FSon%20Note",
+                "Son Note"
+            )
+        )
+
+        assertEquals(
+            listOf("Storage (1A2B-3C4D)", "Notes", "Personal"),
+            NoteBackupManager.resolveStorageTreeSegments(
+                "content://com.android.externalstorage.documents/tree/1A2B-3C4D%3ANotes%2FPersonal",
+                "Personal"
+            )
+        )
+    }
 }

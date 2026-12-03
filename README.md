@@ -1,7 +1,7 @@
 <table>
   <tr>
     <td width="136" align="center" valign="middle">
-      <img src="app/src/main/res/drawable/ic_launcher_art.png" width="120" height="120" alt="Son Note App Icon" />
+      <img src="app/src/main/res/drawable/ic_launcher_art.webp" width="120" height="120" alt="Son Note App Icon" />
     </td>
     <td valign="middle">
       <h1>Son Note</h1>

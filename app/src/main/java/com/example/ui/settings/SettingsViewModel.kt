@@ -48,10 +48,6 @@ class SettingsViewModel(
         initialValue = SettingsUiState()
     )
 
-    fun toggleFolder(folderKey: String) {
-        viewModelScope.launch { settingsRepository.toggleSettingFolder(folderKey) }
-    }
-
     fun setMaterialDesignUiEnabled(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setMaterialDesignUiEnabled(enabled) }
     }

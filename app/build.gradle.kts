@@ -93,8 +93,11 @@ android {
       excludes += listOf(
         "META-INF/*.kotlin_module",
         "META-INF/LICENSE*",
+        "META-INF/**/LICENSE*",
         "META-INF/NOTICE*",
+        "META-INF/**/NOTICE*",
         "META-INF/*.version",
+        "META-INF/**/*.version",
         "META-INF/AL2.0",
         "META-INF/LGPL2.1",
         "META-INF/DEPENDENCIES",
@@ -102,8 +105,11 @@ android {
         "META-INF/CHANGES",
         "META-INF/INDEX.LIST",
         "META-INF/*.txt",
+        "META-INF/**/*.txt",
+        "META-INF/com/**",
         "DebugProbesKt.bin",
         "kotlin-tooling-metadata.json",
+        "kotlin/*.kotlin_builtins",
         "kotlin/**/*.kotlin_builtins",
         "**/*.kotlin_metadata"
       )
