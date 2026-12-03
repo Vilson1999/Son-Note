@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.backup.BackupResult
 import com.example.data.backup.NoteBackupManager
+import com.example.data.backup.RestoreResult
 import com.example.data.preferences.AppSettings
 import com.example.data.preferences.SettingsRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,6 +52,14 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.toggleSettingFolder(folderKey) }
     }
 
+    fun setMaterialDesignUiEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setMaterialDesignUiEnabled(enabled) }
+    }
+
+    fun setMaterialDesignThemeEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setMaterialDesignThemeEnabled(enabled) }
+    }
+
     fun setGridRows(rows: Int) {
         viewModelScope.launch { settingsRepository.setGridRows(rows) }
     }
@@ -71,10 +80,16 @@ class SettingsViewModel(
             val uriStr = uri.toString()
             settingsRepository.setBackupLocation(uriStr, displayName)
 
+            val importResult = backupManager.scanAndImportFromTreeUri(uriStr)
+            val importedCount = (importResult as? RestoreResult.Success)?.restoredNotes ?: 0
+
             when (val result = backupManager.backupToTreeUri(uriStr)) {
                 is BackupResult.Success -> {
-                    backupMessage.value =
+                    backupMessage.value = if (importedCount > 0) {
+                        "Storage set to \"$displayName\" • Loaded $importedCount & saved ${result.noteCount} text files"
+                    } else {
                         "Storage set to \"$displayName\" • Saved ${result.noteCount} text files"
+                    }
                 }
                 is BackupResult.Error -> {
                     backupMessage.value =

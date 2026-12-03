@@ -71,6 +71,8 @@ class NoteBackupManager(
     private val backupMutex = Mutex()
     private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pendingSaveJobs = Collections.synchronizedSet(mutableSetOf<Job>())
+    @Volatile
+    private var hasCompletedStartupScan = false
 
     fun trackPendingSave(job: Job) {
         if (job.isCompleted) return
@@ -244,6 +246,112 @@ class NoteBackupManager(
 
             return ParsedBackupPayload(tags = tags, notes = notes)
         }
+
+        private val SON_NOTE_UNDERLINE_REGEX = Regex("^={6,40}$")
+        private val CHECKLIST_LINE_REGEX = Regex("^\\[( |x|X)]\\s+(.*)$")
+
+        internal fun isSonNoteFormattedText(content: String): Boolean {
+            val lines = content.replace("\r\n", "\n").lines()
+            return lines.size >= 3 &&
+                SON_NOTE_UNDERLINE_REGEX.matches(lines[1].trimEnd()) &&
+                lines[2].startsWith("Edited:")
+        }
+
+        fun parsePlainTextNote(
+            fileName: String,
+            rawContent: String,
+            fallbackTimestamp: Long = System.currentTimeMillis()
+        ): ParsedBackupNote? {
+            val normalized = rawContent.replace("\r\n", "\n").trimEnd()
+            if (normalized.isBlank()) return null
+
+            val lines = normalized.lines()
+            val fallbackTitle = fileName
+                .removeSuffix(".txt")
+                .removeSuffix(".TXT")
+                .replace('_', ' ')
+                .trim()
+
+            var title = fallbackTitle
+            val tagNames = mutableListOf<String>()
+            var contentStartIdx = 0
+
+            if (lines.size >= 2 && SON_NOTE_UNDERLINE_REGEX.matches(lines[1].trimEnd())) {
+                title = lines[0].trim().ifEmpty { fallbackTitle }
+                var idx = 2
+                if (idx < lines.size && lines[idx].startsWith("Edited:")) {
+                    idx++
+                }
+                if (idx < lines.size && lines[idx].startsWith("Labels:")) {
+                    val rawTags = lines[idx].removePrefix("Labels:")
+                    rawTags.split(",").mapNotNullTo(tagNames) { part ->
+                        part.trim().takeIf { it.isNotEmpty() }
+                    }
+                    idx++
+                }
+                while (idx < lines.size && lines[idx].isBlank()) {
+                    idx++
+                }
+                contentStartIdx = idx
+            }
+
+            val contentLines = if (contentStartIdx < lines.size) {
+                lines.subList(contentStartIdx, lines.size)
+            } else {
+                emptyList()
+            }
+
+            val nonBlankContent = contentLines.filter { it.isNotBlank() }
+            val hasChecklistLine = nonBlankContent.any { CHECKLIST_LINE_REGEX.matches(it.trim()) }
+            val allNonBlankAreChecklistOrHeader = nonBlankContent.isNotEmpty() && nonBlankContent.all { line ->
+                val trimmed = line.trim()
+                CHECKLIST_LINE_REGEX.matches(trimmed) || trimmed.matches(Regex("^Completed \\(\\d+\\):$"))
+            }
+
+            return if (hasChecklistLine && allNonBlankAreChecklistOrHeader) {
+                val items = mutableListOf<ChecklistItemEntity>()
+                contentLines.forEach { line ->
+                    val match = CHECKLIST_LINE_REGEX.matchEntire(line.trim())
+                    if (match != null) {
+                        val isChecked = match.groupValues[1].equals("x", ignoreCase = true)
+                        val itemText = match.groupValues[2].trim()
+                        if (itemText.isNotEmpty()) {
+                            items.add(
+                                ChecklistItemEntity(
+                                    text = itemText,
+                                    isChecked = isChecked,
+                                    sortOrder = items.size
+                                )
+                            )
+                        }
+                    }
+                }
+                ParsedBackupNote(
+                    title = if (title == "Untitled") "" else title,
+                    body = "",
+                    type = NoteType.CHECKLIST,
+                    colorIndex = 0,
+                    isPinned = false,
+                    createdAt = fallbackTimestamp,
+                    updatedAt = fallbackTimestamp,
+                    items = items,
+                    tagNames = tagNames
+                )
+            } else {
+                val body = contentLines.joinToString("\n").trimEnd()
+                ParsedBackupNote(
+                    title = if (title == "Untitled") "" else title,
+                    body = body,
+                    type = NoteType.TEXT,
+                    colorIndex = 0,
+                    isPinned = false,
+                    createdAt = fallbackTimestamp,
+                    updatedAt = fallbackTimestamp,
+                    items = emptyList(),
+                    tagNames = tagNames
+                )
+            }
+        }
     }
 
     fun resolveTreeDisplayName(treeUri: Uri): String {
@@ -275,6 +383,42 @@ class NoteBackupManager(
         }
     }
 
+    suspend fun syncOnStartup(): RestoreResult = withContext(Dispatchers.IO) {
+        backupMutex.withLock {
+            runCatching {
+                val result = scanConfiguredFolderInternal()
+                hasCompletedStartupScan = true
+                result
+            }.getOrElse { error ->
+                hasCompletedStartupScan = true
+                RestoreResult.Error(error.localizedMessage ?: "Startup scan failed.")
+            }
+        }
+    }
+
+    suspend fun scanAndImportFromTreeUri(treeUriString: String): RestoreResult = withContext(Dispatchers.IO) {
+        backupMutex.withLock {
+            runCatching {
+                val treeUri = Uri.parse(treeUriString)
+                val files = queryTreeFiles(treeUri)
+                importFromFileMap(files)
+            }.getOrElse { error ->
+                RestoreResult.Error(error.localizedMessage ?: "Failed to scan selected folder.")
+            }
+        }
+    }
+
+    private suspend fun scanConfiguredFolderInternal(): RestoreResult {
+        val settings = settingsRepository.settingsFlow.first()
+        val folderUri = settings.backupFolderUri
+        val files = if (!folderUri.isNullOrBlank()) {
+            queryTreeFiles(Uri.parse(folderUri)).ifEmpty { queryDownloadsFiles() }
+        } else {
+            queryDownloadsFiles()
+        }
+        return importFromFileMap(files)
+    }
+
     suspend fun performAutoBackupIfEnabled(): BackupResult {
         awaitPendingSaves()
         val settings = settingsRepository.settingsFlow.first()
@@ -289,6 +433,10 @@ class NoteBackupManager(
     suspend fun backupToDownloadsSonNoteFolder(): BackupResult = withContext(Dispatchers.IO) {
         backupMutex.withLock {
             runCatching {
+                if (!hasCompletedStartupScan) {
+                    runCatching { scanConfiguredFolderInternal() }
+                    hasCompletedStartupScan = true
+                }
                 val (notes, tags, now, desiredFiles) = buildBackupFiles()
                 val existingFiles = queryDownloadsFiles()
 
@@ -328,9 +476,27 @@ class NoteBackupManager(
     suspend fun backupToTreeUri(treeUriString: String): BackupResult = withContext(Dispatchers.IO) {
         backupMutex.withLock {
             runCatching {
+                if (!hasCompletedStartupScan) {
+                    runCatching { scanConfiguredFolderInternal() }
+                    hasCompletedStartupScan = true
+                }
                 val treeUri = Uri.parse(treeUriString)
                 val (notes, tags, now, desiredFiles) = buildBackupFiles()
                 val existingFiles = queryTreeFiles(treeUri)
+
+                // Clean up stale Son Note .txt files for notes deleted in-app without touching unrelated user files
+                existingFiles.forEach { (existingName, existingUri) ->
+                    if (!desiredFiles.containsKey(existingName) &&
+                        existingName.endsWith(".txt", ignoreCase = true)
+                    ) {
+                        val content = readTextFromUri(existingUri, maxBytes = 64 * 1024)
+                        if (content != null && isSonNoteFormattedText(content)) {
+                            runCatching {
+                                DocumentsContract.deleteDocument(context.contentResolver, existingUri)
+                            }
+                        }
+                    }
+                }
 
                 desiredFiles.forEach { (fileName, payload) ->
                     writeTreeFile(
@@ -387,6 +553,139 @@ class NoteBackupManager(
         )
     }
 
+    private suspend fun importFromFileMap(files: Map<String, Uri>): RestoreResult {
+        if (files.isEmpty()) return RestoreResult.Success(restoredNotes = 0, restoredTags = 0)
+
+        var totalNotes = 0
+        var totalTags = 0
+
+        files[BACKUP_FILE_NAME]?.let { jsonUri ->
+            val jsonText = readTextFromUri(jsonUri)
+            if (!jsonText.isNullOrBlank()) {
+                val jsonResult = runCatching { restoreFromJsonString(jsonText) }.getOrNull()
+                if (jsonResult is RestoreResult.Success) {
+                    totalNotes += jsonResult.restoredNotes
+                    totalTags += jsonResult.restoredTags
+                }
+            }
+        }
+
+        val textEntries = files.entries
+            .filter { (name, _) -> name.endsWith(".txt", ignoreCase = true) }
+            .mapNotNull { (name, uri) ->
+                val text = readTextFromUri(uri)
+                if (text.isNullOrBlank()) null else name to text
+            }
+
+        if (textEntries.isNotEmpty()) {
+            val txtResult = importPlainTextFiles(textEntries)
+            if (txtResult is RestoreResult.Success) {
+                totalNotes += txtResult.restoredNotes
+                totalTags += txtResult.restoredTags
+            }
+        }
+
+        return RestoreResult.Success(restoredNotes = totalNotes, restoredTags = totalTags)
+    }
+
+    private fun readTextFromUri(uri: Uri, maxBytes: Int = 2 * 1024 * 1024): String? {
+        return runCatching {
+            if (uri.scheme == "file") {
+                val file = uri.path?.let { File(it) } ?: return null
+                if (!file.isFile || file.length() > maxBytes) return null
+                file.readText(Charsets.UTF_8)
+            } else {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    val bytes = input.readBytes()
+                    if (bytes.size > maxBytes) null else bytes.toString(Charsets.UTF_8)
+                }
+            }
+        }.getOrNull()
+    }
+
+    suspend fun importPlainTextFiles(textFiles: List<Pair<String, String>>): RestoreResult {
+        if (textFiles.isEmpty()) return RestoreResult.Success(0, 0)
+
+        val existingNotes = notesRepository.allNotesFlow.first().toMutableList()
+        val usedFileNames = mutableSetOf<String>()
+        val knownPlainTexts = mutableSetOf<String>()
+        existingNotes.forEach { entry ->
+            NoteExporter.assignUniqueFileName(usedFileNames, entry, ExportFormat.TEXT)
+            knownPlainTexts.add(NoteExporter.formatAsPlainText(entry).trim())
+        }
+
+        val existingTags = notesRepository.allTagsFlow.first()
+        val tagMap = existingTags.associateBy { it.name.lowercase() }.toMutableMap()
+        var nextTagColorIdx = existingTags.size
+        var addedNotes = 0
+        var addedTags = 0
+
+        textFiles.forEach { (fileName, content) ->
+            if (fileName.lowercase() in usedFileNames) return@forEach
+            if (content.trim() in knownPlainTexts) return@forEach
+
+            val parsed = parsePlainTextNote(fileName, content) ?: return@forEach
+            val alreadyMatches = existingNotes.any { existing ->
+                noteMatchesParsed(existing, parsed)
+            }
+            if (alreadyMatches) return@forEach
+
+            val tagIds = parsed.tagNames.mapNotNull { rawName ->
+                val key = rawName.lowercase()
+                val existingTag = tagMap[key]
+                if (existingTag != null) {
+                    existingTag.id
+                } else {
+                    val newId = notesRepository.createTag(rawName, nextTagColorIdx % 20)
+                    nextTagColorIdx++
+                    if (newId > 0L) {
+                        val created = TagEntity(id = newId, name = rawName, colorIndex = (nextTagColorIdx - 1) % 20)
+                        tagMap[key] = created
+                        addedTags++
+                        newId
+                    } else {
+                        null
+                    }
+                }
+            }
+
+            val savedId = notesRepository.saveNote(
+                note = NoteEntity(
+                    title = parsed.title,
+                    body = parsed.body,
+                    type = parsed.type,
+                    colorIndex = parsed.colorIndex,
+                    isPinned = parsed.isPinned,
+                    headingTextSizeSp = parsed.headingTextSizeSp,
+                    textSizeSp = parsed.textSizeSp,
+                    textAlignment = parsed.textAlignment,
+                    createdAt = parsed.createdAt,
+                    updatedAt = parsed.updatedAt
+                ),
+                items = parsed.items,
+                tagIds = tagIds
+            )
+            notesRepository.getNoteWithItems(savedId)?.let { saved ->
+                existingNotes.add(saved)
+                knownPlainTexts.add(NoteExporter.formatAsPlainText(saved).trim())
+            }
+            addedNotes++
+        }
+
+        return RestoreResult.Success(restoredNotes = addedNotes, restoredTags = addedTags)
+    }
+
+    private fun noteMatchesParsed(existing: NoteWithItems, parsed: ParsedBackupNote): Boolean {
+        if (existing.note.type != parsed.type) return false
+        if (existing.note.title.trim() != parsed.title.trim()) return false
+        return if (parsed.type == NoteType.TEXT) {
+            existing.note.body.trim() == parsed.body.trim()
+        } else {
+            existing.sortedItems.map { it.text.trim() to it.isChecked } ==
+                parsed.items.map { it.text.trim() to it.isChecked }
+        }
+    }
+
     suspend fun restoreFromJsonString(jsonText: String): RestoreResult {
         val payload = parseBackupJson(jsonText)
 
@@ -406,15 +705,16 @@ class NoteBackupManager(
             }
         }
 
-        // Import notes without clobbering identical timestamps/titles if already present
+        // Import notes without duplicating existing notes
         val existingNotes = notesRepository.allNotesFlow.first()
         var restoredCount = 0
 
         payload.notes.forEach { parsed ->
             val alreadyExists = existingNotes.any { existing ->
-                existing.note.createdAt == parsed.createdAt &&
+                (existing.note.createdAt == parsed.createdAt &&
                     existing.note.title == parsed.title &&
-                    existing.note.type == parsed.type
+                    existing.note.type == parsed.type) ||
+                    noteMatchesParsed(existing, parsed)
             }
             if (!alreadyExists) {
                 val tagIds = parsed.tagNames.mapNotNull { name ->

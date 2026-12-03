@@ -33,12 +33,24 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
+import androidx.compose.material.icons.automirrored.filled.FormatAlignRight
+import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.automirrored.outlined.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.outlined.FormatAlignRight
 import androidx.compose.material.icons.automirrored.outlined.Label
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.FormatAlignCenter
+import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -52,10 +64,12 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -77,6 +91,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -105,6 +120,7 @@ import com.example.data.preferences.HeadingSize
 import com.example.data.preferences.ThemeMode
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.ExportNoteDialog
+import com.example.ui.components.MaterialAppBackground
 import com.example.ui.components.ShareSaveDialogMode
 import com.example.ui.components.TagPickerDialog
 import com.example.ui.theme.NewsreaderFontFamily
@@ -153,7 +169,7 @@ fun NoteEditorScreen(
         allTags.filter { it.id in uiState.selectedTagIds }
     }
 
-    val editorBackground = MaterialTheme.colorScheme.background
+    val materialUiEnabled = settings.materialDesignUiEnabled
 
     // Always persist changes when closing the note or exiting the app
     DisposableEffect(lifecycleOwner) {
@@ -178,26 +194,50 @@ fun NoteEditorScreen(
 
     BackHandler(onBack = handleBack)
 
-    Scaffold(
-        containerColor = editorBackground,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = editorBackground
-                ),
-                navigationIcon = {
-                    IconButton(
-                        onClick = handleBack,
-                        modifier = Modifier.testTag("editor_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.back_cd),
-                            tint = MaterialTheme.colorScheme.onBackground
-                        )
-                    }
-                },
+    MaterialAppBackground(enabled = materialUiEnabled) {
+        Scaffold(
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = if (materialUiEnabled) {
+                            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f)
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        }
+                    ),
+                    navigationIcon = {
+                        if (materialUiEnabled) {
+                            FilledTonalIconButton(
+                                onClick = handleBack,
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                modifier = Modifier
+                                    .padding(start = 6.dp)
+                                    .testTag("editor_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = stringResource(R.string.back_cd)
+                                )
+                            }
+                        } else {
+                            IconButton(
+                                onClick = handleBack,
+                                modifier = Modifier.testTag("editor_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = stringResource(R.string.back_cd),
+                                    tint = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
+                        }
+                    },
                 title = {},
                 actions = {
                     // Assign colored tags / labels pill (before text size icon)
@@ -253,7 +293,11 @@ fun NoteEditorScreen(
                                     )
                                 } else {
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Outlined.Label,
+                                        imageVector = if (materialUiEnabled) {
+                                            Icons.AutoMirrored.Filled.Label
+                                        } else {
+                                            Icons.AutoMirrored.Outlined.Label
+                                        },
                                         contentDescription = null,
                                         tint = pillFg,
                                         modifier = Modifier.size(14.dp)
@@ -292,7 +336,7 @@ fun NoteEditorScreen(
                             modifier = Modifier.testTag("editor_text_size_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.FormatSize,
+                                imageVector = if (materialUiEnabled) Icons.Filled.FormatSize else Icons.Outlined.FormatSize,
                                 contentDescription = "$targetLabel size",
                                 tint = MaterialTheme.colorScheme.onBackground
                             )
@@ -380,9 +424,9 @@ fun NoteEditorScreen(
                         ) {
                             Icon(
                                 imageVector = when (uiState.textAlignment) {
-                                    NoteTextAlignment.LEFT -> Icons.AutoMirrored.Outlined.FormatAlignLeft
-                                    NoteTextAlignment.CENTER -> Icons.Outlined.FormatAlignCenter
-                                    NoteTextAlignment.RIGHT -> Icons.AutoMirrored.Outlined.FormatAlignRight
+                                    NoteTextAlignment.LEFT -> if (materialUiEnabled) Icons.AutoMirrored.Filled.FormatAlignLeft else Icons.AutoMirrored.Outlined.FormatAlignLeft
+                                    NoteTextAlignment.CENTER -> if (materialUiEnabled) Icons.Filled.FormatAlignCenter else Icons.Outlined.FormatAlignCenter
+                                    NoteTextAlignment.RIGHT -> if (materialUiEnabled) Icons.AutoMirrored.Filled.FormatAlignRight else Icons.AutoMirrored.Outlined.FormatAlignRight
                                 },
                                 contentDescription = "Text position (${uiState.textAlignment.label})",
                                 tint = MaterialTheme.colorScheme.onBackground
@@ -405,9 +449,9 @@ fun NoteEditorScreen(
                                     leadingIcon = {
                                         Icon(
                                             imageVector = when (alignment) {
-                                                NoteTextAlignment.LEFT -> Icons.AutoMirrored.Outlined.FormatAlignLeft
-                                                NoteTextAlignment.CENTER -> Icons.Outlined.FormatAlignCenter
-                                                NoteTextAlignment.RIGHT -> Icons.AutoMirrored.Outlined.FormatAlignRight
+                                                NoteTextAlignment.LEFT -> if (materialUiEnabled) Icons.AutoMirrored.Filled.FormatAlignLeft else Icons.AutoMirrored.Outlined.FormatAlignLeft
+                                                NoteTextAlignment.CENTER -> if (materialUiEnabled) Icons.Filled.FormatAlignCenter else Icons.Outlined.FormatAlignCenter
+                                                NoteTextAlignment.RIGHT -> if (materialUiEnabled) Icons.AutoMirrored.Filled.FormatAlignRight else Icons.AutoMirrored.Outlined.FormatAlignRight
                                             },
                                             contentDescription = null
                                         )
@@ -439,9 +483,9 @@ fun NoteEditorScreen(
                     ) {
                         Icon(
                             imageVector = if (uiState.noteType == NoteType.TEXT) {
-                                Icons.Outlined.CheckBox
+                                if (materialUiEnabled) Icons.Filled.CheckBox else Icons.Outlined.CheckBox
                             } else {
-                                Icons.Outlined.Description
+                                if (materialUiEnabled) Icons.Filled.Description else Icons.Outlined.Description
                             },
                             contentDescription = if (uiState.noteType == NoteType.TEXT) {
                                 "Convert to tick list"
@@ -473,7 +517,7 @@ fun NoteEditorScreen(
                                 text = { Text("Save") },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Outlined.Save,
+                                        imageVector = if (materialUiEnabled) Icons.Filled.Save else Icons.Outlined.Save,
                                         contentDescription = null
                                     )
                                 },
@@ -491,7 +535,7 @@ fun NoteEditorScreen(
                                 text = { Text("Share") },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Outlined.Share,
+                                        imageVector = if (materialUiEnabled) Icons.Filled.Share else Icons.Outlined.Share,
                                         contentDescription = null
                                     )
                                 },
@@ -509,7 +553,7 @@ fun NoteEditorScreen(
                                 text = { Text("Print") },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Outlined.Print,
+                                        imageVector = if (materialUiEnabled) Icons.Filled.Print else Icons.Outlined.Print,
                                         contentDescription = null
                                     )
                                 },
@@ -538,7 +582,7 @@ fun NoteEditorScreen(
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Outlined.DeleteOutline,
+                                        imageVector = if (materialUiEnabled) Icons.Filled.Delete else Icons.Outlined.DeleteOutline,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.error
                                     )
@@ -566,9 +610,17 @@ fun NoteEditorScreen(
                         onNavigateBack()
                     }
                 },
-                containerColor = MaterialTheme.colorScheme.secondary,
-                contentColor = MaterialTheme.colorScheme.onSecondary,
-                shape = CircleShape,
+                containerColor = if (materialUiEnabled) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.secondary
+                },
+                contentColor = if (materialUiEnabled) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSecondary
+                },
+                shape = if (materialUiEnabled) RoundedCornerShape(16.dp) else CircleShape,
                 modifier = Modifier
                     .imePadding()
                     .navigationBarsPadding()
@@ -773,9 +825,13 @@ fun NoteEditorScreen(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Outlined.Add,
+                                            imageVector = if (materialUiEnabled) Icons.Filled.Add else Icons.Outlined.Add,
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.secondary,
+                                            tint = if (materialUiEnabled) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.secondary
+                                            },
                                             modifier = Modifier.size(20.dp)
                                         )
                                         Text(
@@ -857,6 +913,7 @@ fun NoteEditorScreen(
                 }
             }
         }
+    }
     }
 
     if (showDeleteConfirm) {

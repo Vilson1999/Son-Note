@@ -1,6 +1,7 @@
 package com.example
 
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -23,6 +24,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.data.backup.RestoreResult
 import com.example.data.local.NoteType
 import com.example.data.preferences.AppSettings
 import com.example.ui.editor.NoteEditorScreen
@@ -62,6 +64,14 @@ class MainActivity : ComponentActivity() {
             val lifecycleOwner = LocalLifecycleOwner.current
 
             LaunchedEffect(Unit) {
+                val scanResult = app.backupManager.syncOnStartup()
+                if (scanResult is RestoreResult.Success && scanResult.restoredNotes > 0) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Loaded ${scanResult.restoredNotes} previous note(s)",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
                 app.backupManager.triggerAutoBackupAsync()
             }
 
@@ -79,7 +89,8 @@ class MainActivity : ComponentActivity() {
             }
 
             FolioTheme(
-                themeMode = settings.themeMode
+                themeMode = settings.themeMode,
+                materialDesignThemeEnabled = settings.materialDesignThemeEnabled
             ) {
                 val navController = rememberNavController()
 

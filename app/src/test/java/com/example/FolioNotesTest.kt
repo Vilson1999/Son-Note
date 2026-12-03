@@ -317,4 +317,78 @@ class FolioNotesTest {
         assertEquals(1, remaining.size)
         assertEquals(id1, remaining.first().note.id)
     }
+
+    @Test
+    fun `parsePlainTextNote and importPlainTextFiles auto-add previous notes without duplicates`() = runTest {
+        val freshDb = Room.inMemoryDatabaseBuilder(context, FolioDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val freshRepo = NotesRepository(freshDb.noteDao())
+        val freshSettings = SettingsRepository(context)
+        val backupManager = NoteBackupManager(context, freshRepo, freshSettings)
+
+        val checklistText = """
+            Weekend Errands
+            ===============
+            Edited: Dec 1, 2026
+            Labels: Home, Personal
+
+            [ ] Pick up coffee beans
+            [x] Mail package
+        """.trimIndent()
+
+        val rawPlainText = "Call Alex at 4 PM about design review."
+
+        val firstImport = backupManager.importPlainTextFiles(
+            listOf(
+                "Weekend Errands.txt" to checklistText,
+                "Quick_Reminder.txt" to rawPlainText
+            )
+        ) as RestoreResult.Success
+
+        assertEquals(2, firstImport.restoredNotes)
+        assertEquals(2, firstImport.restoredTags)
+
+        val savedNotes = freshRepo.allNotesFlow.first()
+        assertEquals(2, savedNotes.size)
+        val checklist = savedNotes.first { it.note.type == NoteType.CHECKLIST }
+        assertEquals("Weekend Errands", checklist.note.title)
+        assertEquals(2, checklist.items.size)
+        assertEquals(listOf("Home", "Personal"), checklist.tags.map { it.name })
+
+        val plainNote = savedNotes.first { it.note.type == NoteType.TEXT }
+        assertEquals("Quick Reminder", plainNote.note.title)
+        assertEquals(rawPlainText, plainNote.note.body)
+
+        // Second scan of the same folder files should not duplicate existing notes
+        val secondImport = backupManager.importPlainTextFiles(
+            listOf(
+                "Weekend Errands.txt" to checklistText,
+                "Quick_Reminder.txt" to rawPlainText
+            )
+        ) as RestoreResult.Success
+        assertEquals(0, secondImport.restoredNotes)
+        assertEquals(2, freshRepo.allNotesFlow.first().size)
+        freshDb.close()
+    }
+
+    @Test
+    fun `material design UI and theme toggles default to true and persist changes`() = runTest {
+        val settingsRepo = SettingsRepository(context)
+        val initial = settingsRepo.settingsFlow.first()
+        assertTrue(initial.materialDesignUiEnabled)
+        assertTrue(initial.materialDesignThemeEnabled)
+
+        settingsRepo.setMaterialDesignUiEnabled(false)
+        settingsRepo.setMaterialDesignThemeEnabled(false)
+        val disabled = settingsRepo.settingsFlow.first()
+        assertFalse(disabled.materialDesignUiEnabled)
+        assertFalse(disabled.materialDesignThemeEnabled)
+
+        settingsRepo.setMaterialDesignUiEnabled(true)
+        settingsRepo.setMaterialDesignThemeEnabled(true)
+        val reEnabled = settingsRepo.settingsFlow.first()
+        assertTrue(reEnabled.materialDesignUiEnabled)
+        assertTrue(reEnabled.materialDesignThemeEnabled)
+    }
 }

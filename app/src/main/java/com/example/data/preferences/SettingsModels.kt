@@ -35,6 +35,7 @@ val AVAILABLE_GRID_ROWS = listOf(1, 2, 3, 4, 5)
 val AVAILABLE_GRID_COLUMNS = listOf(1, 2, 3, 4)
 
 enum class SettingFolder(val key: String) {
+    MATERIAL_DESIGN("material_design"),
     GRID_VIEW("grid_view"),
     BACKUP_STORAGE("backup_storage")
 }
@@ -50,9 +51,12 @@ data class AppSettings(
     val gridColumns: Int = DEFAULT_GRID_COLUMNS,
     val confirmBeforeDelete: Boolean = true,
     val strikeThroughCompleted: Boolean = true,
+    val materialDesignUiEnabled: Boolean = true,
+    val materialDesignThemeEnabled: Boolean = true,
     val backupFolderUri: String? = null,
     val backupFolderName: String = "",
     val expandedFolders: Set<String> = setOf(
+        SettingFolder.MATERIAL_DESIGN.key,
         SettingFolder.GRID_VIEW.key,
         SettingFolder.BACKUP_STORAGE.key
     )

@@ -29,6 +29,8 @@ class SettingsRepository(private val context: Context) {
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
         val CONFIRM_BEFORE_DELETE = booleanPreferencesKey("confirm_before_delete")
         val STRIKE_THROUGH_COMPLETED = booleanPreferencesKey("strike_through_completed")
+        val MATERIAL_DESIGN_UI_ENABLED = booleanPreferencesKey("material_design_ui_enabled")
+        val MATERIAL_DESIGN_THEME_ENABLED = booleanPreferencesKey("material_design_theme_enabled")
         val BACKUP_FOLDER_URI = stringPreferencesKey("backup_folder_uri")
         val BACKUP_FOLDER_NAME = stringPreferencesKey("backup_folder_name")
         val EXPANDED_FOLDERS = stringSetPreferencesKey("expanded_folders")
@@ -54,14 +56,19 @@ class SettingsRepository(private val context: Context) {
             gridColumns = (prefs[Keys.GRID_COLUMNS] ?: DEFAULT_GRID_COLUMNS).coerceIn(1, 4),
             confirmBeforeDelete = prefs[Keys.CONFIRM_BEFORE_DELETE] ?: true,
             strikeThroughCompleted = prefs[Keys.STRIKE_THROUGH_COMPLETED] ?: true,
+            materialDesignUiEnabled = prefs[Keys.MATERIAL_DESIGN_UI_ENABLED] ?: true,
+            materialDesignThemeEnabled = prefs[Keys.MATERIAL_DESIGN_THEME_ENABLED] ?: true,
             backupFolderUri = prefs[Keys.BACKUP_FOLDER_URI],
             backupFolderName = prefs[Keys.BACKUP_FOLDER_NAME] ?: "",
-            expandedFolders = prefs[Keys.EXPANDED_FOLDERS] ?: setOf(
-                SettingFolder.GRID_VIEW.key,
-                SettingFolder.BACKUP_STORAGE.key
-            )
+            expandedFolders = prefs[Keys.EXPANDED_FOLDERS] ?: defaultExpandedFolders
         )
     }
+
+    private val defaultExpandedFolders = setOf(
+        SettingFolder.MATERIAL_DESIGN.key,
+        SettingFolder.GRID_VIEW.key,
+        SettingFolder.BACKUP_STORAGE.key
+    )
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.settingsDataStore.edit { it[Keys.THEME_MODE] = mode.name }
@@ -100,12 +107,17 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun setMaterialDesignUiEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.MATERIAL_DESIGN_UI_ENABLED] = enabled }
+    }
+
+    suspend fun setMaterialDesignThemeEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.MATERIAL_DESIGN_THEME_ENABLED] = enabled }
+    }
+
     suspend fun toggleSettingFolder(folderKey: String) {
         context.settingsDataStore.edit { prefs ->
-            val current = prefs[Keys.EXPANDED_FOLDERS] ?: setOf(
-                SettingFolder.GRID_VIEW.key,
-                SettingFolder.BACKUP_STORAGE.key
-            )
+            val current = prefs[Keys.EXPANDED_FOLDERS] ?: defaultExpandedFolders
             val updated = if (folderKey in current) {
                 current - folderKey
             } else {

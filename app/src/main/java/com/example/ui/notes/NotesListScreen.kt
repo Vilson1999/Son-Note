@@ -3,12 +3,14 @@ package com.example.ui.notes
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,10 +36,25 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.outlined.Sort
+import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderSpecial
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.outlined.BrightnessAuto
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.DarkMode
@@ -53,8 +70,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -71,13 +90,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -90,6 +113,7 @@ import com.example.data.preferences.ThemeMode
 import com.example.data.preferences.ViewMode
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.ExportNoteDialog
+import com.example.ui.components.MaterialAppBackground
 import com.example.ui.components.ShareSaveDialogMode
 import com.example.ui.components.TagPickerDialog
 
@@ -117,6 +141,8 @@ fun NotesListScreen(
     var pendingShareSaveRequest by remember { mutableStateOf<ShareSaveRequest?>(null) }
     var pendingLabelNoteId by remember { mutableStateOf<Long?>(null) }
     var isCreationPillVisible by remember { mutableStateOf(true) }
+    var pinnedFolderExpanded by remember { mutableStateOf(true) }
+    var notesFolderExpanded by remember { mutableStateOf(true) }
 
     val shareNote: (NoteWithItems) -> Unit = { entry ->
         pendingShareSaveRequest = ShareSaveRequest(
@@ -159,6 +185,7 @@ fun NotesListScreen(
     }
 
     val readyState = uiState as? NotesListUiState.Ready
+    val materialUiEnabled = readyState?.settings?.materialDesignUiEnabled ?: true
     val isSelectionMode = readyState?.isSelectionMode == true
     val isCurrentlyDark = when (readyState?.settings?.themeMode) {
         ThemeMode.DARK -> true
@@ -185,9 +212,10 @@ fun NotesListScreen(
         }
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+    MaterialAppBackground(enabled = materialUiEnabled) {
+        Scaffold(
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             val selectionState = readyState?.takeIf { it.isSelectionMode }
             if (selectionState != null) {
@@ -225,7 +253,7 @@ fun NotesListScreen(
                             modifier = Modifier.testTag("selection_select_all_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.SelectAll,
+                                imageVector = if (materialUiEnabled) Icons.Filled.SelectAll else Icons.Outlined.SelectAll,
                                 contentDescription = stringResource(R.string.select_all_cd),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -235,7 +263,7 @@ fun NotesListScreen(
                             modifier = Modifier.testTag("selection_share_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Share,
+                                imageVector = if (materialUiEnabled) Icons.Filled.Share else Icons.Outlined.Share,
                                 contentDescription = stringResource(R.string.share_selected_cd),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -251,7 +279,7 @@ fun NotesListScreen(
                             modifier = Modifier.testTag("selection_delete_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.DeleteOutline,
+                                imageVector = if (materialUiEnabled) Icons.Filled.Delete else Icons.Outlined.DeleteOutline,
                                 contentDescription = stringResource(R.string.delete_selected_cd),
                                 tint = MaterialTheme.colorScheme.error
                             )
@@ -260,134 +288,140 @@ fun NotesListScreen(
                 )
             } else {
                 TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surface
-                ),
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.secondary)
-                        )
-                        if (readyState != null && readyState.totalNotesCount > 0) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant
-                            ) {
-                                Text(
-                                    text = "${readyState.totalNotesCount}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent,
+                        scrolledContainerColor = if (materialUiEnabled) {
+                            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f)
+                        } else {
+                            MaterialTheme.colorScheme.surface
                         }
-                    }
-                },
-                actions = {
-                    Box {
-                        IconButton(
-                            onClick = { sortMenuExpanded = true },
-                            modifier = Modifier.testTag("sort_order_button")
+                    ),
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.Sort,
-                                contentDescription = "Sort notes",
-                                tint = MaterialTheme.colorScheme.onBackground
+                            Text(
+                                text = stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                        }
-
-                        DropdownMenu(
-                            expanded = sortMenuExpanded,
-                            onDismissRequest = { sortMenuExpanded = false }
-                        ) {
-                            val activeSort = readyState?.settings?.sortOrder ?: SortOrder.UPDATED_DESC
-                            SortOrder.entries.forEach { order ->
-                                DropdownMenuItem(
-                                    text = { Text(order.label) },
-                                    trailingIcon = {
-                                        if (activeSort == order) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Check,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (materialUiEnabled) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.secondary
                                         }
-                                    },
-                                    onClick = {
-                                        sortMenuExpanded = false
-                                        viewModel.updateSortOrder(order)
+                                    )
+                            )
+                            if (readyState != null && readyState.totalNotesCount > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(if (materialUiEnabled) 12.dp else 10.dp),
+                                    color = if (materialUiEnabled) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
                                     }
-                                )
+                                ) {
+                                    Text(
+                                        text = "${readyState.totalNotesCount}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (materialUiEnabled) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
                             }
                         }
-                    }
+                    },
+                    actions = {
+                        Box {
+                            HomeActionIconButton(
+                                materialUiEnabled = materialUiEnabled,
+                                icon = if (materialUiEnabled) Icons.AutoMirrored.Filled.Sort else Icons.AutoMirrored.Outlined.Sort,
+                                contentDescription = "Sort notes",
+                                onClick = { sortMenuExpanded = true },
+                                modifier = Modifier.testTag("sort_order_button")
+                            )
 
-                    val currentThemeMode = readyState?.settings?.themeMode ?: ThemeMode.SYSTEM
-                    IconButton(
-                        onClick = { viewModel.cycleThemeMode(currentThemeMode) },
-                        modifier = Modifier.testTag("theme_toggle_button")
-                    ) {
-                        Icon(
-                            imageVector = when (currentThemeMode) {
-                                ThemeMode.SYSTEM -> Icons.Outlined.BrightnessAuto
-                                ThemeMode.LIGHT -> Icons.Outlined.LightMode
-                                ThemeMode.DARK -> Icons.Outlined.DarkMode
+                            DropdownMenu(
+                                expanded = sortMenuExpanded,
+                                onDismissRequest = { sortMenuExpanded = false }
+                            ) {
+                                val activeSort = readyState?.settings?.sortOrder ?: SortOrder.UPDATED_DESC
+                                SortOrder.entries.forEach { order ->
+                                    DropdownMenuItem(
+                                        text = { Text(order.label) },
+                                        trailingIcon = {
+                                            if (activeSort == order) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Check,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            sortMenuExpanded = false
+                                            viewModel.updateSortOrder(order)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        val currentThemeMode = readyState?.settings?.themeMode ?: ThemeMode.SYSTEM
+                        HomeActionIconButton(
+                            materialUiEnabled = materialUiEnabled,
+                            icon = when (currentThemeMode) {
+                                ThemeMode.SYSTEM -> if (materialUiEnabled) Icons.Filled.BrightnessAuto else Icons.Outlined.BrightnessAuto
+                                ThemeMode.LIGHT -> if (materialUiEnabled) Icons.Filled.LightMode else Icons.Outlined.LightMode
+                                ThemeMode.DARK -> if (materialUiEnabled) Icons.Filled.DarkMode else Icons.Outlined.DarkMode
                             },
                             contentDescription = when (currentThemeMode) {
                                 ThemeMode.SYSTEM -> stringResource(R.string.theme_mode_auto_cd)
                                 ThemeMode.LIGHT -> stringResource(R.string.theme_mode_light_cd)
                                 ThemeMode.DARK -> stringResource(R.string.theme_mode_dark_cd)
                             },
-                            tint = MaterialTheme.colorScheme.onBackground
+                            onClick = { viewModel.cycleThemeMode(currentThemeMode) },
+                            modifier = Modifier.testTag("theme_toggle_button")
                         )
-                    }
 
-                    val currentViewMode = readyState?.settings?.viewMode ?: ViewMode.LIST
-                    IconButton(
-                        onClick = { viewModel.toggleViewMode(currentViewMode) },
-                        modifier = Modifier.testTag("view_mode_toggle_button")
-                    ) {
-                        Icon(
-                            imageVector = if (currentViewMode == ViewMode.LIST) {
-                                Icons.Outlined.GridView
+                        val currentViewMode = readyState?.settings?.viewMode ?: ViewMode.LIST
+                        HomeActionIconButton(
+                            materialUiEnabled = materialUiEnabled,
+                            icon = if (currentViewMode == ViewMode.LIST) {
+                                if (materialUiEnabled) Icons.Filled.GridView else Icons.Outlined.GridView
                             } else {
-                                Icons.Outlined.ViewAgenda
+                                if (materialUiEnabled) Icons.Filled.ViewAgenda else Icons.Outlined.ViewAgenda
                             },
                             contentDescription = if (currentViewMode == ViewMode.LIST) {
                                 stringResource(R.string.toggle_view_grid)
                             } else {
                                 stringResource(R.string.toggle_view_list)
                             },
-                            tint = MaterialTheme.colorScheme.onBackground
+                            onClick = { viewModel.toggleViewMode(currentViewMode) },
+                            modifier = Modifier.testTag("view_mode_toggle_button")
                         )
-                    }
 
-                    IconButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier.testTag("settings_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Settings,
+                        HomeActionIconButton(
+                            materialUiEnabled = materialUiEnabled,
+                            icon = if (materialUiEnabled) Icons.Filled.Settings else Icons.Outlined.Settings,
                             contentDescription = stringResource(R.string.open_settings),
-                            tint = MaterialTheme.colorScheme.onBackground
+                            onClick = onOpenSettings,
+                            modifier = Modifier.testTag("settings_button")
                         )
                     }
-                }
-            )
+                )
             }
         },
         floatingActionButton = {
@@ -397,16 +431,29 @@ fun NotesListScreen(
                 exit = slideOutVertically(targetOffsetY = { it * 2 }) + fadeOut()
             ) {
                 Surface(
-                    shape = RoundedCornerShape(28.dp),
-                    color = MaterialTheme.colorScheme.secondary,
-                    contentColor = MaterialTheme.colorScheme.onSecondary,
+                    shape = RoundedCornerShape(if (materialUiEnabled) 20.dp else 28.dp),
+                    color = if (materialUiEnabled) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.secondary
+                    },
+                    contentColor = if (materialUiEnabled) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSecondary
+                    },
                     shadowElevation = 6.dp,
-                    tonalElevation = 4.dp,
+                    tonalElevation = if (materialUiEnabled) 6.dp else 4.dp,
                     modifier = Modifier
                         .navigationBarsPadding()
                         .padding(bottom = 8.dp)
                         .testTag("creation_pill")
                 ) {
+                    val dividerColor = if (materialUiEnabled) {
+                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.25f)
+                    } else {
+                        MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.3f)
+                    }
                     Row(
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -418,7 +465,7 @@ fun NotesListScreen(
                                 .testTag("fab_new_note")
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.EditNote,
+                                imageVector = if (materialUiEnabled) Icons.Filled.EditNote else Icons.Outlined.EditNote,
                                 contentDescription = stringResource(R.string.new_note),
                                 modifier = Modifier.size(26.dp)
                             )
@@ -426,7 +473,7 @@ fun NotesListScreen(
 
                         VerticalDivider(
                             modifier = Modifier.height(24.dp),
-                            color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.3f)
+                            color = dividerColor
                         )
 
                         IconButton(
@@ -436,7 +483,7 @@ fun NotesListScreen(
                                 .testTag("fab_new_checklist")
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.CheckBox,
+                                imageVector = if (materialUiEnabled) Icons.Filled.CheckBox else Icons.Outlined.CheckBox,
                                 contentDescription = stringResource(R.string.new_checklist),
                                 modifier = Modifier.size(23.dp)
                             )
@@ -520,6 +567,9 @@ fun NotesListScreen(
                                 )
                             }
 
+                            val showPinnedItems = !materialUiEnabled || pinnedFolderExpanded
+                            val showNotesItems = !materialUiEnabled || notesFolderExpanded
+
                             if (state.settings.viewMode == ViewMode.LIST) {
                                 LazyColumn(
                                     modifier = Modifier
@@ -537,33 +587,45 @@ fun NotesListScreen(
                                     if (pinnedNotes.isNotEmpty()) {
                                         item(key = "header_pinned") {
                                             SectionLabelRow(
-                                                title = "Pinned (${pinnedNotes.size})",
+                                                title = "Pinned",
+                                                count = pinnedNotes.size,
                                                 isPinnedSection = true,
+                                                materialUiEnabled = materialUiEnabled,
+                                                expanded = pinnedFolderExpanded,
+                                                onToggle = { pinnedFolderExpanded = !pinnedFolderExpanded },
                                                 modifier = Modifier.testTag("pinned_section_header")
                                             )
                                         }
-                                        items(
-                                            items = pinnedNotes,
-                                            key = { it.note.id }
-                                        ) { entry ->
-                                            renderNoteCard(entry, false, 1, Modifier.animateItem())
+                                        if (showPinnedItems) {
+                                            items(
+                                                items = pinnedNotes,
+                                                key = { it.note.id }
+                                            ) { entry ->
+                                                renderNoteCard(entry, false, 1, Modifier.animateItem())
+                                            }
                                         }
                                         if (unpinnedNotes.isNotEmpty()) {
                                             item(key = "header_others") {
                                                 SectionLabelRow(
-                                                    title = "Notes (${unpinnedNotes.size})",
+                                                    title = "Notes",
+                                                    count = unpinnedNotes.size,
                                                     isPinnedSection = false,
+                                                    materialUiEnabled = materialUiEnabled,
+                                                    expanded = notesFolderExpanded,
+                                                    onToggle = { notesFolderExpanded = !notesFolderExpanded },
                                                     modifier = Modifier.padding(top = 6.dp)
                                                 )
                                             }
                                         }
                                     }
 
-                                    items(
-                                        items = unpinnedNotes,
-                                        key = { it.note.id }
-                                    ) { entry ->
-                                        renderNoteCard(entry, false, 1, Modifier.animateItem())
+                                    if (showNotesItems || pinnedNotes.isEmpty()) {
+                                        items(
+                                            items = unpinnedNotes,
+                                            key = { it.note.id }
+                                        ) { entry ->
+                                            renderNoteCard(entry, false, 1, Modifier.animateItem())
+                                        }
                                     }
                                 }
                             } else {
@@ -596,13 +658,51 @@ fun NotesListScreen(
                                                 span = { GridItemSpan(gridColumns) }
                                             ) {
                                                 SectionLabelRow(
-                                                    title = "Pinned (${pinnedNotes.size})",
+                                                    title = "Pinned",
+                                                    count = pinnedNotes.size,
                                                     isPinnedSection = true,
+                                                    materialUiEnabled = materialUiEnabled,
+                                                    expanded = pinnedFolderExpanded,
+                                                    onToggle = { pinnedFolderExpanded = !pinnedFolderExpanded },
                                                     modifier = Modifier.testTag("pinned_section_header")
                                                 )
                                             }
+                                            if (showPinnedItems) {
+                                                items(
+                                                    items = pinnedNotes,
+                                                    key = { it.note.id }
+                                                ) { entry ->
+                                                    renderNoteCard(
+                                                        entry,
+                                                        true,
+                                                        gridColumns,
+                                                        Modifier
+                                                            .height(rowHeight)
+                                                            .animateItem()
+                                                    )
+                                                }
+                                            }
+                                            if (unpinnedNotes.isNotEmpty()) {
+                                                item(
+                                                    key = "grid_header_others",
+                                                    span = { GridItemSpan(gridColumns) }
+                                                ) {
+                                                    SectionLabelRow(
+                                                        title = "Notes",
+                                                        count = unpinnedNotes.size,
+                                                        isPinnedSection = false,
+                                                        materialUiEnabled = materialUiEnabled,
+                                                        expanded = notesFolderExpanded,
+                                                        onToggle = { notesFolderExpanded = !notesFolderExpanded },
+                                                        modifier = Modifier.padding(top = 4.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        if (showNotesItems || pinnedNotes.isEmpty()) {
                                             items(
-                                                items = pinnedNotes,
+                                                items = unpinnedNotes,
                                                 key = { it.note.id }
                                             ) { entry ->
                                                 renderNoteCard(
@@ -614,32 +714,6 @@ fun NotesListScreen(
                                                         .animateItem()
                                                 )
                                             }
-                                            if (unpinnedNotes.isNotEmpty()) {
-                                                item(
-                                                    key = "grid_header_others",
-                                                    span = { GridItemSpan(gridColumns) }
-                                                ) {
-                                                    SectionLabelRow(
-                                                        title = "Notes (${unpinnedNotes.size})",
-                                                        isPinnedSection = false,
-                                                        modifier = Modifier.padding(top = 4.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-
-                                        items(
-                                            items = unpinnedNotes,
-                                            key = { it.note.id }
-                                        ) { entry ->
-                                            renderNoteCard(
-                                                entry,
-                                                true,
-                                                gridColumns,
-                                                Modifier
-                                                    .height(rowHeight)
-                                                    .animateItem()
-                                            )
                                         }
                                     }
                                 }
@@ -648,6 +722,7 @@ fun NotesListScreen(
                     }
                 }
             }
+        }
         }
     }
 
@@ -728,34 +803,152 @@ fun NotesListScreen(
 }
 
 @Composable
-private fun SectionLabelRow(
-    title: String,
-    isPinnedSection: Boolean,
+private fun HomeActionIconButton(
+    materialUiEnabled: Boolean,
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        if (isPinnedSection) {
+    if (materialUiEnabled) {
+        FilledTonalIconButton(
+            onClick = onClick,
+            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface
+            ),
+            modifier = modifier.padding(horizontal = 2.dp)
+        ) {
             Icon(
-                imageVector = Icons.Filled.PushPin,
-                contentDescription = null,
-                modifier = Modifier.size(14.dp),
-                tint = MaterialTheme.colorScheme.secondary
+                imageVector = icon,
+                contentDescription = contentDescription,
+                modifier = Modifier.size(20.dp)
             )
         }
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (isPinnedSection) {
-                MaterialTheme.colorScheme.secondary
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            }
+    } else {
+        IconButton(
+            onClick = onClick,
+            modifier = modifier
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = MaterialTheme.colorScheme.onBackground
+            )
+        }
+    }
+}
+
+@Composable
+private fun SectionLabelRow(
+    title: String,
+    count: Int,
+    isPinnedSection: Boolean,
+    materialUiEnabled: Boolean,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (materialUiEnabled) {
+        val rotation by animateFloatAsState(
+            targetValue = if (expanded) 180f else 0f,
+            label = "sectionFolderChevron"
         )
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = if (isPinnedSection) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+            tonalElevation = 1.dp,
+            modifier = modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(onClick = onToggle)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = if (isPinnedSection) Icons.Filled.FolderSpecial else Icons.Filled.Folder,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = if (isPinnedSection) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    }
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isPinnedSection) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = if (isPinnedSection) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    }
+                ) {
+                    Text(
+                        text = "$count",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isPinnedSection) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                Icon(
+                    imageVector = Icons.Filled.ExpandMore,
+                    contentDescription = if (expanded) "Collapse $title folder" else "Expand $title folder",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .rotate(rotation)
+                )
+            }
+        }
+    } else {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (isPinnedSection) {
+                Icon(
+                    imageVector = Icons.Filled.PushPin,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = MaterialTheme.colorScheme.secondary
+                )
+            }
+            Text(
+                text = "$title ($count)",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (isPinnedSection) {
+                    MaterialTheme.colorScheme.secondary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+        }
     }
 }

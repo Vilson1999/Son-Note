@@ -23,11 +23,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Print
@@ -111,11 +116,14 @@ fun NoteCard(
     }
     var menuExpanded by remember { mutableStateOf(false) }
 
+    val materialUiEnabled = settings.materialDesignUiEnabled
+    val cardShape = RoundedCornerShape(if (materialUiEnabled) 22.dp else 18.dp)
+
     val cardColor by animateColorAsState(
-        targetValue = if (isSelected) {
-            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
-        } else {
-            MaterialTheme.colorScheme.surface
+        targetValue = when {
+            isSelected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+            materialUiEnabled -> MaterialTheme.colorScheme.surfaceContainerLow
+            else -> MaterialTheme.colorScheme.surface
         },
         label = "noteCardColor"
     )
@@ -133,7 +141,14 @@ fun NoteCard(
         isSelected -> BorderStroke(borderWidth, MaterialTheme.colorScheme.secondary)
         tagBorderColors.size == 1 -> BorderStroke(borderWidth, tagBorderColors.first())
         tagBorderColors.size > 1 -> BorderStroke(borderWidth, Brush.linearGradient(tagBorderColors))
-        note.isPinned -> BorderStroke(borderWidth, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f))
+        note.isPinned -> BorderStroke(
+            borderWidth,
+            if (materialUiEnabled) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+            }
+        )
         else -> BorderStroke(borderWidth, MaterialTheme.colorScheme.outlineVariant)
     }
 
@@ -142,7 +157,7 @@ fun NoteCard(
             .fillMaxWidth()
             .testTag("note_card_${note.id}")
             .semantics { selected = isSelected }
-            .clip(RoundedCornerShape(18.dp))
+            .clip(cardShape)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = {
@@ -150,10 +165,10 @@ fun NoteCard(
                     onLongClick()
                 }
             ),
-        shape = RoundedCornerShape(18.dp),
+        shape = cardShape,
         color = cardColor,
         border = cardBorder,
-        tonalElevation = if (isSelected) 3.dp else 1.dp
+        tonalElevation = if (isSelected) 4.dp else if (materialUiEnabled) 2.dp else 1.dp
     ) {
         val isCompactGrid = isGrid && gridColumns >= 3
         val horizontalPad = when {
@@ -223,6 +238,7 @@ fun NoteCard(
                         isPinned = note.isPinned,
                         isGrid = true,
                         isDark = isDark,
+                        materialUiEnabled = materialUiEnabled,
                         isSelectionMode = isSelectionMode,
                         isSelected = isSelected,
                         isCompactGrid = isCompactGrid,
@@ -476,6 +492,7 @@ fun NoteCard(
                     isPinned = note.isPinned,
                     isGrid = false,
                     isDark = isDark,
+                    materialUiEnabled = materialUiEnabled,
                     isSelectionMode = isSelectionMode,
                     isSelected = isSelected,
                     isCompactGrid = false,
@@ -502,6 +519,7 @@ private fun NoteCardActions(
     isPinned: Boolean,
     isGrid: Boolean,
     isDark: Boolean,
+    materialUiEnabled: Boolean,
     isSelectionMode: Boolean,
     isSelected: Boolean,
     isCompactGrid: Boolean,
@@ -632,7 +650,7 @@ private fun NoteCardActions(
                         text = { Text("Add / Remove Label") },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.Label,
+                                imageVector = if (materialUiEnabled) Icons.AutoMirrored.Filled.Label else Icons.AutoMirrored.Outlined.Label,
                                 contentDescription = null
                             )
                         },
@@ -646,7 +664,7 @@ private fun NoteCardActions(
                         text = { Text("Share") },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Outlined.Share,
+                                imageVector = if (materialUiEnabled) Icons.Filled.Share else Icons.Outlined.Share,
                                 contentDescription = null
                             )
                         },
@@ -660,7 +678,7 @@ private fun NoteCardActions(
                         text = { Text("Save") },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Outlined.Save,
+                                imageVector = if (materialUiEnabled) Icons.Filled.Save else Icons.Outlined.Save,
                                 contentDescription = null
                             )
                         },
@@ -674,7 +692,7 @@ private fun NoteCardActions(
                         text = { Text("Print") },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Outlined.Print,
+                                imageVector = if (materialUiEnabled) Icons.Filled.Print else Icons.Outlined.Print,
                                 contentDescription = null
                             )
                         },
@@ -693,7 +711,7 @@ private fun NoteCardActions(
                         },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Outlined.DeleteOutline,
+                                imageVector = if (materialUiEnabled) Icons.Filled.Delete else Icons.Outlined.DeleteOutline,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.error
                             )
