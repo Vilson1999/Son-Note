@@ -249,20 +249,28 @@ class NoteEditorViewModel(
     }
 
     fun updateTag(tag: TagEntity) {
-        viewModelScope.launch {
-            notesRepository.updateTag(tag)
+        val job = persistScope.launch {
+            withContext(NonCancellable) {
+                notesRepository.updateTag(tag)
+                backupManager?.triggerAutoBackupAsync()
+            }
         }
+        backupManager?.trackPendingSave(job)
     }
 
     fun deleteTag(tagId: Long) {
-        viewModelScope.launch {
-            _uiState.update { state ->
-                state.copy(
-                    selectedTagIds = state.selectedTagIds - tagId
-                )
-            }
-            notesRepository.deleteTag(tagId)
+        _uiState.update { state ->
+            state.copy(
+                selectedTagIds = state.selectedTagIds - tagId
+            )
         }
+        val job = persistScope.launch {
+            withContext(NonCancellable) {
+                notesRepository.deleteTag(tagId)
+                backupManager?.triggerAutoBackupAsync()
+            }
+        }
+        backupManager?.trackPendingSave(job)
     }
 
     fun onChecklistItemTextChange(localKey: Long, newText: String) {
@@ -428,7 +436,9 @@ class NoteEditorViewModel(
         autoSaveJob?.cancel()
         if (force || editVersion != persistedVersion) {
             val job = persistScope.launch {
-                persistNow(force = force)
+                withContext(NonCancellable) {
+                    persistNow(force = force)
+                }
             }
             backupManager?.trackPendingSave(job)
         }
@@ -442,60 +452,62 @@ class NoteEditorViewModel(
     }
 
     private suspend fun persistNow(force: Boolean = false) {
-        persistMutex.withLock {
-            val targetVersion = editVersion
-            if (!force && targetVersion == persistedVersion) return
+        withContext(NonCancellable) {
+            persistMutex.withLock {
+                val targetVersion = editVersion
+                if (!force && targetVersion == persistedVersion) return@withLock
 
-            val state = _uiState.value
-            if (state.isLoading || state.isDeleted) return
+                val state = _uiState.value
+                if (state.isLoading || state.isDeleted) return@withLock
 
-            if (state.noteId == 0L && !state.hasContent) {
-                persistedVersion = targetVersion
-                return
-            }
+                if (state.noteId == 0L && !state.hasContent) {
+                    persistedVersion = targetVersion
+                    return@withLock
+                }
 
-            val now = System.currentTimeMillis()
-            val entity = NoteEntity(
-                id = state.noteId,
-                title = state.title.trimEnd(),
-                body = if (state.noteType == NoteType.TEXT) state.body else "",
-                type = state.noteType,
-                colorIndex = state.colorIndex,
-                isPinned = state.isPinned,
-                headingTextSizeSp = state.headingTextSizeSp,
-                textSizeSp = state.textSizeSp,
-                textAlignment = state.textAlignment,
-                createdAt = state.createdAt,
-                updatedAt = now
-            )
-            val itemEntities = if (state.noteType == NoteType.CHECKLIST) {
-                state.checklistItems
-                    .filter { it.text.isNotBlank() }
-                    .mapIndexed { index, item ->
-                        ChecklistItemEntity(
-                            noteId = state.noteId,
-                            text = item.text.trim(),
-                            isChecked = item.isChecked,
-                            sortOrder = index
-                        )
-                    }
-            } else {
-                emptyList()
-            }
-
-            val savedId = notesRepository.saveNote(
-                note = entity,
-                items = itemEntities,
-                tagIds = state.selectedTagIds.toList()
-            )
-            persistedVersion = targetVersion
-            _uiState.update {
-                it.copy(
-                    noteId = savedId,
+                val now = System.currentTimeMillis()
+                val entity = NoteEntity(
+                    id = state.noteId,
+                    title = state.title.trimEnd(),
+                    body = if (state.noteType == NoteType.TEXT) state.body else "",
+                    type = state.noteType,
+                    colorIndex = state.colorIndex,
+                    isPinned = state.isPinned,
+                    headingTextSizeSp = state.headingTextSizeSp,
+                    textSizeSp = state.textSizeSp,
+                    textAlignment = state.textAlignment,
+                    createdAt = state.createdAt,
                     updatedAt = now
                 )
+                val itemEntities = if (state.noteType == NoteType.CHECKLIST) {
+                    state.checklistItems
+                        .filter { it.text.isNotBlank() }
+                        .mapIndexed { index, item ->
+                            ChecklistItemEntity(
+                                noteId = state.noteId,
+                                text = item.text.trim(),
+                                isChecked = item.isChecked,
+                                sortOrder = index
+                            )
+                        }
+                } else {
+                    emptyList()
+                }
+
+                val savedId = notesRepository.saveNote(
+                    note = entity,
+                    items = itemEntities,
+                    tagIds = state.selectedTagIds.toList()
+                )
+                persistedVersion = targetVersion
+                _uiState.update {
+                    it.copy(
+                        noteId = savedId,
+                        updatedAt = now
+                    )
+                }
+                backupManager?.triggerAutoBackupAsync()
             }
-            backupManager?.triggerAutoBackupAsync()
         }
     }
 

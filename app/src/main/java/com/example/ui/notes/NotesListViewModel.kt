@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.backup.NoteBackupManager
+import com.example.data.backup.RestoreResult
 import com.example.data.local.NoteWithItems
 import com.example.data.local.TagEntity
 import com.example.data.preferences.AppSettings
@@ -13,9 +14,14 @@ import com.example.data.preferences.ThemeMode
 import com.example.data.preferences.ViewMode
 import com.example.data.repository.NotesRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -23,6 +29,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface NotesListUiState {
     data object Loading : NotesListUiState
@@ -31,7 +38,8 @@ sealed interface NotesListUiState {
         val totalNotesCount: Int,
         val settings: AppSettings,
         val selectedNoteIds: Set<Long> = emptySet(),
-        val allTags: List<TagEntity> = emptyList()
+        val allTags: List<TagEntity> = emptyList(),
+        val isRefreshing: Boolean = false
     ) : NotesListUiState {
         val isSelectionMode: Boolean
             get() = selectedNoteIds.isNotEmpty()
@@ -46,6 +54,9 @@ class NotesListViewModel(
 ) : ViewModel() {
 
     private val selectedNoteIds = MutableStateFlow<Set<Long>>(emptySet())
+    private val isRefreshing = MutableStateFlow(false)
+    private val _refreshMessages = MutableSharedFlow<String>(extraBufferCapacity = 2)
+    val refreshMessages: SharedFlow<String> = _refreshMessages.asSharedFlow()
 
     private val filteredNotesFlow = settingsRepository.settingsFlow
         .map { it.sortOrder }
@@ -59,21 +70,61 @@ class NotesListViewModel(
         notesRepository.allNotesFlow,
         settingsRepository.settingsFlow,
         selectedNoteIds,
-        notesRepository.allTagsFlow
-    ) { filteredNotes, allNotes, settings, selectedIds, allTags ->
+        notesRepository.allTagsFlow,
+        isRefreshing
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val filteredNotes = values[0] as List<NoteWithItems>
+        @Suppress("UNCHECKED_CAST")
+        val allNotes = values[1] as List<NoteWithItems>
+        val settings = values[2] as AppSettings
+        @Suppress("UNCHECKED_CAST")
+        val selectedIds = values[3] as Set<Long>
+        @Suppress("UNCHECKED_CAST")
+        val allTags = values[4] as List<TagEntity>
+        val refreshing = values[5] as Boolean
+
         val validIds = filteredNotes.mapTo(HashSet()) { it.note.id }
         NotesListUiState.Ready(
             notes = filteredNotes,
             totalNotesCount = allNotes.size,
             settings = settings,
             selectedNoteIds = selectedIds.intersect(validIds),
-            allTags = allTags
+            allTags = allTags,
+            isRefreshing = refreshing
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = NotesListUiState.Loading
     )
+
+    fun refreshNotes() {
+        if (isRefreshing.value) return
+        viewModelScope.launch {
+            isRefreshing.value = true
+            val start = System.currentTimeMillis()
+            val result = backupManager?.refreshFromStorage()
+            val elapsed = System.currentTimeMillis() - start
+            if (elapsed < 350L) {
+                delay(350L - elapsed)
+            }
+            isRefreshing.value = false
+            when (result) {
+                is RestoreResult.Success -> {
+                    if (result.restoredNotes > 0) {
+                        _refreshMessages.tryEmit("Loaded ${result.restoredNotes} note(s) from storage")
+                    } else {
+                        _refreshMessages.tryEmit("Notes synced")
+                    }
+                }
+                is RestoreResult.Error -> {
+                    _refreshMessages.tryEmit(result.message)
+                }
+                null -> Unit
+            }
+        }
+    }
 
     fun cycleThemeMode(current: ThemeMode) {
         val nextMode = when (current) {
@@ -99,18 +150,24 @@ class NotesListViewModel(
     }
 
     fun togglePin(noteId: Long, currentlyPinned: Boolean) {
-        viewModelScope.launch {
-            notesRepository.togglePin(noteId = noteId, currentlyPinned = currentlyPinned)
-            backupManager?.triggerAutoBackupAsync()
+        val job = viewModelScope.launch {
+            withContext(NonCancellable) {
+                notesRepository.togglePin(noteId = noteId, currentlyPinned = currentlyPinned)
+                backupManager?.triggerAutoBackupAsync()
+            }
         }
+        backupManager?.trackPendingSave(job)
     }
 
     fun deleteNote(noteId: Long) {
-        viewModelScope.launch {
-            notesRepository.deleteNote(noteId)
-            selectedNoteIds.update { it - noteId }
-            backupManager?.triggerAutoBackupAsync()
+        val job = viewModelScope.launch {
+            withContext(NonCancellable) {
+                notesRepository.deleteNote(noteId)
+                selectedNoteIds.update { it - noteId }
+                backupManager?.triggerAutoBackupAsync()
+            }
         }
+        backupManager?.trackPendingSave(job)
     }
 
     fun startSelection(noteId: Long) {
@@ -142,51 +199,66 @@ class NotesListViewModel(
         val idsToDelete = selectedNoteIds.value
         if (idsToDelete.isEmpty()) return
         selectedNoteIds.value = emptySet()
-        viewModelScope.launch {
-            notesRepository.deleteNotes(idsToDelete)
-            backupManager?.triggerAutoBackupAsync()
+        val job = viewModelScope.launch {
+            withContext(NonCancellable) {
+                notesRepository.deleteNotes(idsToDelete)
+                backupManager?.triggerAutoBackupAsync()
+            }
         }
+        backupManager?.trackPendingSave(job)
     }
 
     fun toggleTagForNote(noteId: Long, tagId: Long, currentlyAssigned: Boolean) {
-        viewModelScope.launch {
-            notesRepository.setTagAssigned(
-                noteId = noteId,
-                tagId = tagId,
-                assigned = !currentlyAssigned
-            )
-            backupManager?.triggerAutoBackupAsync()
+        val job = viewModelScope.launch {
+            withContext(NonCancellable) {
+                notesRepository.setTagAssigned(
+                    noteId = noteId,
+                    tagId = tagId,
+                    assigned = !currentlyAssigned
+                )
+                backupManager?.triggerAutoBackupAsync()
+            }
         }
+        backupManager?.trackPendingSave(job)
     }
 
     fun createAndAssignTagForNote(noteId: Long, name: String, colorIndex: Int) {
         val cleanName = name.trim()
         if (cleanName.isEmpty()) return
-        viewModelScope.launch {
-            val newTagId = notesRepository.createTag(cleanName, colorIndex)
-            if (newTagId > 0L) {
-                notesRepository.setTagAssigned(
-                    noteId = noteId,
-                    tagId = newTagId,
-                    assigned = true
-                )
-                backupManager?.triggerAutoBackupAsync()
+        val job = viewModelScope.launch {
+            withContext(NonCancellable) {
+                val newTagId = notesRepository.createTag(cleanName, colorIndex)
+                if (newTagId > 0L) {
+                    notesRepository.setTagAssigned(
+                        noteId = noteId,
+                        tagId = newTagId,
+                        assigned = true
+                    )
+                    backupManager?.triggerAutoBackupAsync()
+                }
             }
         }
+        backupManager?.trackPendingSave(job)
     }
 
     fun updateTag(tag: TagEntity) {
-        viewModelScope.launch {
-            notesRepository.updateTag(tag)
-            backupManager?.triggerAutoBackupAsync()
+        val job = viewModelScope.launch {
+            withContext(NonCancellable) {
+                notesRepository.updateTag(tag)
+                backupManager?.triggerAutoBackupAsync()
+            }
         }
+        backupManager?.trackPendingSave(job)
     }
 
     fun deleteTag(tagId: Long) {
-        viewModelScope.launch {
-            notesRepository.deleteTag(tagId)
-            backupManager?.triggerAutoBackupAsync()
+        val job = viewModelScope.launch {
+            withContext(NonCancellable) {
+                notesRepository.deleteTag(tagId)
+                backupManager?.triggerAutoBackupAsync()
+            }
         }
+        backupManager?.trackPendingSave(job)
     }
 
     class Factory(

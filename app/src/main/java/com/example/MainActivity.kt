@@ -1,5 +1,7 @@
 package com.example
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -14,6 +16,8 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -35,6 +39,7 @@ import com.example.ui.settings.SettingsScreen
 import com.example.ui.settings.SettingsViewModel
 import com.example.ui.splash.SplashScreen
 import com.example.ui.theme.FolioTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 
 private object FolioRoutes {
     const val SPLASH = "splash"
@@ -50,10 +55,24 @@ private object FolioRoutes {
     }
 }
 
+private sealed interface ExternalOpenRequest {
+    data class FileUri(val uri: Uri) : ExternalOpenRequest
+    data class PlainText(val subject: String?, val body: String) : ExternalOpenRequest
+}
+
 class MainActivity : ComponentActivity() {
+
+    private val externalOpenRequestFlow = MutableStateFlow<ExternalOpenRequest?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        val initialExternalRequest = parseExternalIntent(intent)
+        if (initialExternalRequest != null) {
+            externalOpenRequestFlow.value = initialExternalRequest
+            intent?.action = null
+        }
 
         val app = application as FolioApplication
 
@@ -61,7 +80,12 @@ class MainActivity : ComponentActivity() {
             val settings by app.settingsRepository.settingsFlow.collectAsStateWithLifecycle(
                 initialValue = AppSettings()
             )
+            val externalRequest by externalOpenRequestFlow.collectAsStateWithLifecycle()
             val lifecycleOwner = LocalLifecycleOwner.current
+            val startDestination = remember {
+                if (initialExternalRequest != null) FolioRoutes.NOTES_LIST else FolioRoutes.SPLASH
+            }
+            val navController = rememberNavController()
 
             LaunchedEffect(Unit) {
                 val scanResult = app.backupManager.syncOnStartup()
@@ -75,10 +99,35 @@ class MainActivity : ComponentActivity() {
                 app.backupManager.triggerAutoBackupAsync()
             }
 
-            // Auto-backup notes when leaving or exiting the app
+            LaunchedEffect(externalRequest) {
+                val request = externalRequest ?: return@LaunchedEffect
+                externalOpenRequestFlow.value = null
+                val result = when (request) {
+                    is ExternalOpenRequest.FileUri -> app.backupManager.importExternalTextUri(request.uri)
+                    is ExternalOpenRequest.PlainText -> app.backupManager.importSharedPlainText(
+                        subject = request.subject,
+                        body = request.body
+                    )
+                }
+                result.onSuccess { noteId ->
+                    navController.navigate(
+                        FolioRoutes.editorRoute(noteId = noteId, noteType = NoteType.TEXT)
+                    ) {
+                        popUpTo(FolioRoutes.NOTES_LIST) { inclusive = false }
+                        launchSingleTop = true
+                    }
+                }.onFailure { err ->
+                    Toast.makeText(
+                        this@MainActivity,
+                        err.localizedMessage ?: "Unable to open text file",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
-                    if (event == Lifecycle.Event.ON_STOP) {
+                    if (event == Lifecycle.Event.ON_PAUSE) {
                         app.backupManager.triggerAutoBackupAsync()
                     }
                 }
@@ -92,11 +141,9 @@ class MainActivity : ComponentActivity() {
                 themeMode = settings.themeMode,
                 materialDesignThemeEnabled = settings.materialDesignThemeEnabled
             ) {
-                val navController = rememberNavController()
-
                 NavHost(
                     navController = navController,
-                    startDestination = FolioRoutes.SPLASH,
+                    startDestination = startDestination,
                     enterTransition = { fadeIn() + slideInHorizontally { it / 12 } },
                     exitTransition = { fadeOut() },
                     popEnterTransition = { EnterTransition.None + fadeIn() },
@@ -204,4 +251,49 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        parseExternalIntent(intent)?.let { request ->
+            externalOpenRequestFlow.value = request
+            intent.action = null
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        (application as FolioApplication).flushAllChangesOnExit()
+    }
+
+    private fun parseExternalIntent(intent: Intent?): ExternalOpenRequest? {
+        if (intent == null) return null
+        return when (intent.action) {
+            Intent.ACTION_VIEW, Intent.ACTION_EDIT -> {
+                intent.data?.let { ExternalOpenRequest.FileUri(it) }
+            }
+            Intent.ACTION_SEND -> {
+                val streamUri = IntentCompat.getParcelableExtra(
+                    intent,
+                    Intent.EXTRA_STREAM,
+                    Uri::class.java
+                )
+                if (streamUri != null) {
+                    ExternalOpenRequest.FileUri(streamUri)
+                } else {
+                    val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+                    if (!text.isNullOrBlank()) {
+                        ExternalOpenRequest.PlainText(
+                            subject = intent.getStringExtra(Intent.EXTRA_SUBJECT),
+                            body = text
+                        )
+                    } else {
+                        null
+                    }
+                }
+            }
+            else -> null
+        }
+    }
 }
+

@@ -81,6 +81,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -101,6 +104,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -194,6 +198,12 @@ fun NotesListScreen(
     }
     LaunchedEffect(readyState?.settings?.viewMode, readyState?.notes?.isEmpty()) {
         isCreationPillVisible = true
+    }
+
+    LaunchedEffect(viewModel) {
+        viewModel.refreshMessages.collect { message ->
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
     }
 
     BackHandler(enabled = isSelectionMode) {
@@ -518,8 +528,46 @@ fun NotesListScreen(
                     }
 
                     is NotesListUiState.Ready -> {
+                        val pullToRefreshState = rememberPullToRefreshState()
+                        PullToRefreshBox(
+                            isRefreshing = state.isRefreshing,
+                            onRefresh = viewModel::refreshNotes,
+                            state = pullToRefreshState,
+                            indicator = {
+                                PullToRefreshDefaults.Indicator(
+                                    state = pullToRefreshState,
+                                    isRefreshing = state.isRefreshing,
+                                    modifier = Modifier.align(Alignment.TopCenter),
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("home_pull_to_refresh")
+                        ) {
                         if (state.notes.isEmpty()) {
-                            Spacer(modifier = Modifier.weight(1f))
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(bottom = 128.dp)
+                            ) {
+                                item(key = "empty_state_pull_hint") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillParentMaxSize()
+                                            .padding(horizontal = 32.dp)
+                                            .testTag("empty_state_pull_hint"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "Pull down to scan saved notes, or tap + below to write a note",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
+                            }
                         } else {
                             val pinnedNotes = remember(state.notes) {
                                 state.notes.filter { it.note.isPinned }
@@ -575,7 +623,7 @@ fun NotesListScreen(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .widthIn(max = 720.dp)
-                                        .align(Alignment.CenterHorizontally),
+                                        .align(Alignment.TopCenter),
                                     contentPadding = PaddingValues(
                                         start = 16.dp,
                                         end = 16.dp,
@@ -718,6 +766,7 @@ fun NotesListScreen(
                                     }
                                 }
                             }
+                        }
                         }
                     }
                 }

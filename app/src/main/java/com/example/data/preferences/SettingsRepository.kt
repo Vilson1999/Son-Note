@@ -2,6 +2,7 @@ package com.example.data.preferences
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -9,8 +10,19 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.util.Collections
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "folio_settings"
@@ -18,7 +30,15 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
 
 class SettingsRepository(private val context: Context) {
 
+    private val writeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val writeMutex = Mutex()
+    private val pendingWriteJobs = Collections.synchronizedSet(mutableSetOf<Job>())
+
+    @Volatile
+    var onSettingsChanged: (() -> Unit)? = null
+
     private object Keys {
+        val HAS_USER_SETTINGS = booleanPreferencesKey("has_user_settings")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val VIEW_MODE = stringPreferencesKey("view_mode")
         val SORT_ORDER = stringPreferencesKey("sort_order")
@@ -70,12 +90,65 @@ class SettingsRepository(private val context: Context) {
         SettingFolder.BACKUP_STORAGE.key
     )
 
+    private suspend fun updateSettings(
+        markUserModified: Boolean = true,
+        transform: (MutablePreferences) -> Unit
+    ) {
+        val job = writeScope.launch {
+            withContext(NonCancellable) {
+                writeMutex.withLock {
+                    context.settingsDataStore.edit { prefs ->
+                        transform(prefs)
+                        if (markUserModified) {
+                            prefs[Keys.HAS_USER_SETTINGS] = true
+                        }
+                    }
+                }
+            }
+        }
+        pendingWriteJobs.add(job)
+        job.invokeOnCompletion {
+            pendingWriteJobs.remove(job)
+        }
+        job.join()
+        onSettingsChanged?.invoke()
+    }
+
+    suspend fun awaitPendingWrites() {
+        val snapshot = synchronized(pendingWriteJobs) { pendingWriteJobs.toList() }
+        snapshot.forEach { job ->
+            runCatching { job.join() }
+        }
+    }
+
+    suspend fun hasUserConfiguredSettings(): Boolean {
+        return runCatching {
+            context.settingsDataStore.data.first()[Keys.HAS_USER_SETTINGS] == true
+        }.getOrDefault(false)
+    }
+
+    suspend fun applyBackupSettingsIfUnconfigured(backupSettings: AppSettings) {
+        if (hasUserConfiguredSettings()) return
+        updateSettings(markUserModified = false) { prefs ->
+            if (prefs[Keys.HAS_USER_SETTINGS] == true) return@updateSettings
+            prefs[Keys.THEME_MODE] = backupSettings.themeMode.name
+            prefs[Keys.VIEW_MODE] = backupSettings.viewMode.name
+            prefs[Keys.SORT_ORDER] = backupSettings.sortOrder.name
+            prefs[Keys.GRID_ROWS] = backupSettings.gridRows.coerceIn(1, 5)
+            prefs[Keys.GRID_COLUMNS] = backupSettings.gridColumns.coerceIn(1, 4)
+            prefs[Keys.MATERIAL_DESIGN_UI_ENABLED] = backupSettings.materialDesignUiEnabled
+            prefs[Keys.MATERIAL_DESIGN_THEME_ENABLED] = backupSettings.materialDesignThemeEnabled
+            prefs[Keys.EXPANDED_FOLDERS] = backupSettings.expandedFolders
+            prefs[Keys.HAS_USER_SETTINGS] = true
+        }
+    }
+
     suspend fun setThemeMode(mode: ThemeMode) {
-        context.settingsDataStore.edit { it[Keys.THEME_MODE] = mode.name }
+        updateSettings { it[Keys.THEME_MODE] = mode.name }
     }
 
     suspend fun setViewMode(mode: ViewMode) {
-        context.settingsDataStore.edit { it[Keys.VIEW_MODE] = mode.name }
+        updateSettings { it[Keys.VIEW_MODE] = mode.name }
     }
 
     suspend fun toggleViewMode(current: ViewMode) {
@@ -84,19 +157,19 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setSortOrder(order: SortOrder) {
-        context.settingsDataStore.edit { it[Keys.SORT_ORDER] = order.name }
+        updateSettings { it[Keys.SORT_ORDER] = order.name }
     }
 
     suspend fun setGridRows(rows: Int) {
-        context.settingsDataStore.edit { it[Keys.GRID_ROWS] = rows.coerceIn(1, 5) }
+        updateSettings { it[Keys.GRID_ROWS] = rows.coerceIn(1, 5) }
     }
 
     suspend fun setGridColumns(columns: Int) {
-        context.settingsDataStore.edit { it[Keys.GRID_COLUMNS] = columns.coerceIn(1, 4) }
+        updateSettings { it[Keys.GRID_COLUMNS] = columns.coerceIn(1, 4) }
     }
 
     suspend fun setBackupLocation(uri: String?, displayName: String) {
-        context.settingsDataStore.edit { prefs ->
+        updateSettings { prefs ->
             if (uri == null) {
                 prefs.remove(Keys.BACKUP_FOLDER_URI)
                 prefs.remove(Keys.BACKUP_FOLDER_NAME)
@@ -108,15 +181,15 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setMaterialDesignUiEnabled(enabled: Boolean) {
-        context.settingsDataStore.edit { it[Keys.MATERIAL_DESIGN_UI_ENABLED] = enabled }
+        updateSettings { it[Keys.MATERIAL_DESIGN_UI_ENABLED] = enabled }
     }
 
     suspend fun setMaterialDesignThemeEnabled(enabled: Boolean) {
-        context.settingsDataStore.edit { it[Keys.MATERIAL_DESIGN_THEME_ENABLED] = enabled }
+        updateSettings { it[Keys.MATERIAL_DESIGN_THEME_ENABLED] = enabled }
     }
 
     suspend fun toggleSettingFolder(folderKey: String) {
-        context.settingsDataStore.edit { prefs ->
+        updateSettings { prefs ->
             val current = prefs[Keys.EXPANDED_FOLDERS] ?: defaultExpandedFolders
             val updated = if (folderKey in current) {
                 current - folderKey

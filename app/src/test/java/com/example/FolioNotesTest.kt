@@ -391,4 +391,62 @@ class FolioNotesTest {
         assertTrue(reEnabled.materialDesignUiEnabled)
         assertTrue(reEnabled.materialDesignThemeEnabled)
     }
+
+    @Test
+    fun `backup json roundtrip preserves saved settings`() = runTest {
+        val customSettings = com.example.data.preferences.AppSettings(
+            themeMode = com.example.data.preferences.ThemeMode.DARK,
+            viewMode = com.example.data.preferences.ViewMode.GRID,
+            sortOrder = SortOrder.TITLE_ASC,
+            gridRows = 3,
+            gridColumns = 3,
+            materialDesignUiEnabled = false,
+            materialDesignThemeEnabled = false,
+            expandedFolders = setOf("material_design", "grid_view")
+        )
+
+        val json = NoteBackupManager.serializeBackupJson(
+            notes = emptyList(),
+            tags = emptyList(),
+            exportedAt = 123456L,
+            settings = customSettings
+        )
+        val parsed = NoteBackupManager.parseBackupJson(json)
+        val restored = parsed.settings!!
+
+        assertEquals(com.example.data.preferences.ThemeMode.DARK, restored.themeMode)
+        assertEquals(com.example.data.preferences.ViewMode.GRID, restored.viewMode)
+        assertEquals(SortOrder.TITLE_ASC, restored.sortOrder)
+        assertEquals(3, restored.gridRows)
+        assertEquals(3, restored.gridColumns)
+        assertFalse(restored.materialDesignUiEnabled)
+        assertFalse(restored.materialDesignThemeEnabled)
+        assertEquals(setOf("material_design", "grid_view"), restored.expandedFolders)
+    }
+
+    @Test
+    fun `importSharedPlainText imports new note once and opens existing duplicate without creating copy`() = runTest {
+        val freshDb = Room.inMemoryDatabaseBuilder(context, FolioDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val freshRepo = NotesRepository(freshDb.noteDao())
+        val freshSettings = SettingsRepository(context)
+        val backupManager = NoteBackupManager(context, freshRepo, freshSettings)
+
+        val firstId = backupManager.importSharedPlainText(
+            subject = "Meeting Notes",
+            body = "Confirm release signing and swipe refresh."
+        ).getOrThrow()
+
+        val duplicateId = backupManager.importSharedPlainText(
+            subject = "Meeting Notes",
+            body = "Confirm release signing and swipe refresh."
+        ).getOrThrow()
+
+        assertEquals(firstId, duplicateId)
+        val allNotes = freshRepo.allNotesFlow.first()
+        assertEquals(1, allNotes.size)
+        assertEquals("Meeting Notes", allNotes.first().note.title)
+        freshDb.close()
+    }
 }

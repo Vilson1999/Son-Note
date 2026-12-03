@@ -179,53 +179,64 @@ jobs:
           print(f"Resolved version={version}, release_tag={tag}, version_code={version_code}")
           PY
 
-      - name: Restore Cached Release Keystore
-        id: restore_keystore
-        uses: actions/cache/restore@v4
-        with:
-          path: my-upload-key.jks
-          key: son-note-upload-keystore-v1-${{ github.run_id }}
-          restore-keys: |
-            son-note-upload-keystore-v1-
-
-      - name: Prepare Release Keystore
+      - name: Prepare Saved Release Keystore
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SEC_KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          SEC_SIGNING_KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SEC_SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          VAR_KEYSTORE_B64: ${{ vars.KEYSTORE_BASE64 }}
+          VAR_SIGNING_KEY: ${{ vars.SIGNING_KEY }}
+          SEC_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SEC_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          VAR_STORE_PASSWORD: ${{ vars.STORE_PASSWORD }}
+          SEC_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SEC_KEY_PASS: ${{ secrets.KEY_PASS }}
+          VAR_KEY_PASSWORD: ${{ vars.KEY_PASSWORD }}
+          SEC_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          VAR_KEY_ALIAS: ${{ vars.KEY_ALIAS }}
         run: |
-          KEYSTORE_FILE="${{ github.workspace }}/my-upload-key.jks"
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
-            echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
-            echo "USING_SECRET_KEYSTORE=true" >> "$GITHUB_ENV"
-          elif [ -s "$KEYSTORE_FILE" ]; then
-            echo "Reusing cached persistent release keystore."
-            echo "STORE_PASSWORD=androidrelease" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=androidrelease" >> "$GITHUB_ENV"
-            echo "USING_SECRET_KEYSTORE=false" >> "$GITHUB_ENV"
-          else
-            echo "Generating initial persistent release keystore..."
-            keytool -genkeypair -noprompt -v \
-              -keystore "$KEYSTORE_FILE" \
-              -storepass androidrelease \
-              -alias upload \
-              -keypass androidrelease \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Vilson Sonkar, O=Son Note, C=IN"
-            echo "STORE_PASSWORD=androidrelease" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=androidrelease" >> "$GITHUB_ENV"
-            echo "USING_SECRET_KEYSTORE=false" >> "$GITHUB_ENV"
-          fi
-          echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+          KEYSTORE_FILE="${{ runner.temp }}/release-upload-key.jks"
+          RAW_B64="${SEC_KEYSTORE_B64:-${SEC_SIGNING_KEYSTORE_B64:-${SEC_SIGNING_KEY:-${VAR_KEYSTORE_B64:-${VAR_SIGNING_KEY}}}}}"
+          RAW_STORE_PASS="${SEC_STORE_PASSWORD:-${SEC_KEYSTORE_PASSWORD:-${VAR_STORE_PASSWORD}}}"
+          RAW_KEY_PASS="${SEC_KEY_PASSWORD:-${SEC_KEY_PASS:-${VAR_KEY_PASSWORD:-${RAW_STORE_PASS}}}}"
+          RAW_ALIAS="${SEC_KEY_ALIAS:-${VAR_KEY_ALIAS}}"
 
-      - name: Save Release Keystore to Cache
-        if: ${{ env.USING_SECRET_KEYSTORE == 'false' }}
-        uses: actions/cache/save@v4
-        with:
-          path: my-upload-key.jks
-          key: son-note-upload-keystore-v1-${{ github.run_id }}
+          if [ -z "$RAW_B64" ] || [ -z "$RAW_STORE_PASS" ] || [ -z "$RAW_KEY_PASS" ]; then
+            echo "ERROR: Saved signing key not found in GitHub Secrets/Variables."
+            echo "Configure KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD (and optional KEY_ALIAS) in GitHub Secrets/Variables."
+            exit 1
+          fi
+
+          printf '%s' "$RAW_B64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_FILE"
+          if [ ! -s "$KEYSTORE_FILE" ]; then
+            echo "ERROR: Decoded release keystore file is empty."
+            exit 1
+          fi
+
+          KEYTOOL_OUT=$(keytool -list -keystore "$KEYSTORE_FILE" -storepass "$RAW_STORE_PASS" 2>&1) || {
+            echo "ERROR: Failed to open saved keystore. Verify STORE_PASSWORD and base64 KEYSTORE_BASE64."
+            exit 1
+          }
+
+          if ! echo "$KEYTOOL_OUT" | grep -qE "^upload,"; then
+            SOURCE_ALIAS="$RAW_ALIAS"
+            if [ -z "$SOURCE_ALIAS" ]; then
+              SOURCE_ALIAS=$(echo "$KEYTOOL_OUT" | awk -F',' '/PrivateKeyEntry/ {print $1; exit}')
+            fi
+            if [ -z "$SOURCE_ALIAS" ]; then
+              echo "ERROR: Could not locate a PrivateKeyEntry alias inside the saved keystore."
+              exit 1
+            fi
+            keytool -changealias \
+              -keystore "$KEYSTORE_FILE" \
+              -storepass "$RAW_STORE_PASS" \
+              -alias "$SOURCE_ALIAS" \
+              -destalias upload
+          fi
+
+          echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+          echo "STORE_PASSWORD=$RAW_STORE_PASS" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=$RAW_KEY_PASS" >> "$GITHUB_ENV"
 
       - name: Build Separate Compressed APKs (arm, arm64, universal)
         run: |
@@ -352,3 +363,8 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Clean Up Temporary Signing Files
+        if: always()
+        run: |
+          rm -f "${{ runner.temp }}/release-upload-key.jks" dist/*.idsig
