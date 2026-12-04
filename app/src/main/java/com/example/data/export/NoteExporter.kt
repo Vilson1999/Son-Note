@@ -78,7 +78,7 @@ class NoteExporter(private val context: Context) {
             val safeTitle = rawTitle
                 .replace(Regex("[\\\\/:*?\"<>|]"), "_")
                 .replace(Regex("\\s+"), " ")
-                .take(48)
+                .take(100)
                 .trim()
                 .ifEmpty { "Note" }
             return "$safeTitle.${format.extension}"
@@ -217,36 +217,19 @@ class NoteExporter(private val context: Context) {
 
         fun formatAsPlainText(noteWithItems: NoteWithItems): String {
             val note = noteWithItems.note
-            val title = note.title.trim().ifEmpty { "Untitled" }
-            val sb = StringBuilder()
-            sb.appendLine(title)
-            sb.appendLine("=".repeat(title.length.coerceIn(6, 40)))
-            sb.appendLine("Edited: ${DateUtils.formatNoteDate(note.updatedAt)}")
-            val tags = noteWithItems.sortedTags
-            if (tags.isNotEmpty()) {
-                sb.appendLine("Labels: ${tags.joinToString(", ") { it.name }}")
-            }
-            sb.appendLine()
-
             if (note.type == NoteType.TEXT) {
-                if (note.body.isNotBlank()) {
-                    sb.appendLine(note.body.trimEnd())
-                }
-            } else {
-                val pending = noteWithItems.sortedItems.filterNot { it.isChecked }
-                val completed = noteWithItems.sortedItems.filter { it.isChecked }
-                pending.forEach { item ->
-                    sb.appendLine("[ ] ${item.text}")
-                }
-                if (completed.isNotEmpty()) {
-                    if (pending.isNotEmpty()) sb.appendLine()
-                    sb.appendLine("Completed (${completed.size}):")
-                    completed.forEach { item ->
-                        sb.appendLine("[x] ${item.text}")
-                    }
-                }
+                return note.body.trimEnd()
             }
-            return sb.toString().trimEnd() + "\n"
+            val sb = StringBuilder()
+            val pending = noteWithItems.sortedItems.filterNot { it.isChecked }
+            val completed = noteWithItems.sortedItems.filter { it.isChecked }
+            pending.forEach { item ->
+                sb.appendLine("[ ] ${item.text}")
+            }
+            completed.forEach { item ->
+                sb.appendLine("[x] ${item.text}")
+            }
+            return sb.toString().trimEnd()
         }
 
         fun renderPdfBytes(noteWithItems: NoteWithItems): ByteArray {
@@ -802,14 +785,6 @@ class NoteExporter(private val context: Context) {
     ): Result<Intent> = withContext(Dispatchers.IO) {
         if (notes.isEmpty()) return@withContext Result.failure(IllegalArgumentException("No notes selected"))
 
-        if (format == ExportFormat.TEXT) {
-            return@withContext if (notes.size == 1) {
-                createTextShareIntent(notes.first())
-            } else {
-                createBatchTextShareIntent(notes)
-            }
-        }
-
         runCatching {
             val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
             exportsDir.listFiles()?.forEach { old -> old.delete() }
@@ -862,31 +837,6 @@ class NoteExporter(private val context: Context) {
                 "Share ${notes.size} notes as ${format.label}"
             }
             Intent.createChooser(sendIntent, chooserTitle)
-        }
-    }
-
-    fun createTextShareIntent(noteWithItems: NoteWithItems): Result<Intent> {
-        return runCatching {
-            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, noteWithItems.note.title.ifBlank { "Son Note" })
-                putExtra(Intent.EXTRA_TEXT, formatAsPlainText(noteWithItems))
-            }
-            Intent.createChooser(sendIntent, "Share note")
-        }
-    }
-
-    fun createBatchTextShareIntent(notes: List<NoteWithItems>): Result<Intent> {
-        return runCatching {
-            val combined = notes.joinToString("\n\n────────────────────────\n\n") { entry ->
-                formatAsPlainText(entry).trimEnd()
-            }
-            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, "${notes.size} Notes from Son Note")
-                putExtra(Intent.EXTRA_TEXT, combined)
-            }
-            Intent.createChooser(sendIntent, "Share ${notes.size} notes")
         }
     }
 

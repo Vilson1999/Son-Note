@@ -42,6 +42,7 @@ import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -267,12 +268,12 @@ fun SettingsScreen(
                             StorageLocationRow(
                                 pathText = formattedLocationPath,
                                 materialUiEnabled = materialUiEnabled,
+                                isSyncing = uiState.isSyncing,
                                 modifier = Modifier.fillMaxWidth()
                             )
 
                             if (materialUiEnabled) {
                                 FilledTonalButton(
-                                    enabled = !uiState.isBackupBusy,
                                     onClick = { folderPickerLauncher.launch(null) },
                                     colors = ButtonDefaults.filledTonalButtonColors(
                                         containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -294,7 +295,6 @@ fun SettingsScreen(
                                 }
                             } else {
                                 Button(
-                                    enabled = !uiState.isBackupBusy,
                                     onClick = { folderPickerLauncher.launch(null) },
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = MaterialTheme.colorScheme.secondary,
@@ -318,7 +318,6 @@ fun SettingsScreen(
 
                             if (isCustomFolder) {
                                 OutlinedButton(
-                                    enabled = !uiState.isBackupBusy,
                                     onClick = viewModel::clearBackupFolder,
                                     shape = RoundedCornerShape(if (materialUiEnabled) 16.dp else 14.dp),
                                     modifier = Modifier
@@ -355,6 +354,7 @@ fun SettingsScreen(
 private fun StorageLocationRow(
     pathText: String,
     materialUiEnabled: Boolean,
+    isSyncing: Boolean,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -395,6 +395,12 @@ private fun StorageLocationRow(
                     .weight(1f)
                     .testTag("storage_active_location")
             )
+            if (isSyncing) {
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
     }
 }

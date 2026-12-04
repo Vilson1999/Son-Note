@@ -11,6 +11,7 @@ import com.example.data.preferences.AppSettings
 import com.example.data.preferences.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,12 +19,14 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class SettingsUiState(
     val settings: AppSettings = AppSettings(),
-    val isBackupBusy: Boolean = false
+    val isSyncing: Boolean = false
 )
 
 class SettingsViewModel(
@@ -32,15 +35,16 @@ class SettingsViewModel(
 ) : ViewModel() {
 
     private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val isBackupBusy = MutableStateFlow(false)
+    private val activeSyncCount = MutableStateFlow(0)
+    private var folderSyncJob: Job? = null
 
     val uiState: StateFlow<SettingsUiState> = combine(
         settingsRepository.settingsState,
-        isBackupBusy
-    ) { settings, busy ->
+        activeSyncCount
+    ) { settings, syncCount ->
         SettingsUiState(
             settings = settings,
-            isBackupBusy = busy
+            isSyncing = syncCount > 0
         )
     }.stateIn(
         scope = viewModelScope,
@@ -85,8 +89,12 @@ class SettingsViewModel(
     }
 
     fun onBackupFolderSelected(context: Context, uri: Uri) {
-        isBackupBusy.value = true
+        folderSyncJob?.cancel()
+        val uriStr = uri.toString()
+        val immediatePath = NoteBackupManager.formatStorageLocationPath(uriStr, "")
+
         val job = persistScope.launch {
+            activeSyncCount.update { it + 1 }
             try {
                 withContext(NonCancellable) {
                     runCatching {
@@ -103,32 +111,46 @@ class SettingsViewModel(
                             )
                         }
                     }
-                    val uriStr = uri.toString()
-                    val displayName = backupManager.resolveTreeDisplayName(uri)
+
+                    settingsRepository.setBackupLocation(uriStr, immediatePath)
+
+                    val displayName = withTimeoutOrNull(1_500L) {
+                        backupManager.resolveTreeDisplayName(uri)
+                    }.orEmpty()
                     val formattedPath = NoteBackupManager.formatStorageLocationPath(uriStr, displayName)
-                    settingsRepository.setBackupLocation(uriStr, formattedPath)
-                    backupManager.scanAndImportFromTreeUri(uriStr)
-                    backupManager.backupToTreeUri(uriStr)
+                    if (formattedPath != immediatePath) {
+                        settingsRepository.setBackupLocation(uriStr, formattedPath)
+                    }
+
+                    withTimeoutOrNull(15_000L) {
+                        backupManager.scanAndImportFromTreeUri(uriStr)
+                        backupManager.backupToTreeUri(uriStr)
+                    }
                 }
             } finally {
-                isBackupBusy.value = false
+                activeSyncCount.update { (it - 1).coerceAtLeast(0) }
             }
         }
+        folderSyncJob = job
         backupManager.trackPendingSave(job)
     }
 
     fun clearBackupFolder() {
-        isBackupBusy.value = true
+        folderSyncJob?.cancel()
         val job = persistScope.launch {
+            activeSyncCount.update { it + 1 }
             try {
                 withContext(NonCancellable) {
                     settingsRepository.setBackupLocation(null, "")
-                    backupManager.backupToDownloadsSonNoteFolder()
+                    withTimeoutOrNull(15_000L) {
+                        backupManager.backupToDownloadsSonNoteFolder()
+                    }
                 }
             } finally {
-                isBackupBusy.value = false
+                activeSyncCount.update { (it - 1).coerceAtLeast(0) }
             }
         }
+        folderSyncJob = job
         backupManager.trackPendingSave(job)
     }
 

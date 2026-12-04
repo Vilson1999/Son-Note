@@ -199,10 +199,10 @@ class FolioNotesTest {
 
         val loaded = repository.getNoteWithItems(noteId)!!
 
-        // Plain Text
+        // Plain Text (checklist items only, heading belongs in filename)
         val plainText = NoteExporter.formatAsPlainText(loaded)
-        assertTrue(plainText.contains("Launch Checklist"))
-        assertTrue(plainText.contains("Labels: Urgent"))
+        assertFalse(plainText.contains("Launch Checklist"))
+        assertFalse(plainText.contains("Labels: Urgent"))
         assertTrue(plainText.contains("[ ] Verify offline export"))
         assertTrue(plainText.contains("[x] Finalize app icon"))
 
@@ -224,6 +224,10 @@ class FolioNotesTest {
         assertEquals(
             "Launch Checklist.pdf",
             NoteExporter.buildSuggestedFileName(loaded, ExportFormat.PDF)
+        )
+        assertEquals(
+            "Launch Checklist.txt",
+            NoteExporter.buildSuggestedFileName(loaded, ExportFormat.TEXT)
         )
     }
 
@@ -486,5 +490,41 @@ class FolioNotesTest {
                 "Personal"
             )
         )
+    }
+
+    @Test
+    fun `importExternalTextUri opens text file in editor with filename as heading and body as note text`() = runTest {
+        val freshDb = Room.inMemoryDatabaseBuilder(context, FolioDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val freshRepo = NotesRepository(freshDb.noteDao())
+        val freshSettings = SettingsRepository(context)
+        val backupManager = NoteBackupManager(context, freshRepo, freshSettings)
+
+        val tempDir = java.io.File(context.cacheDir, "external_txt_test").apply { mkdirs() }
+        val sampleFile = java.io.File(tempDir, "Project_Brief.txt")
+        sampleFile.writeText("[ ] This should stay plain text\nLine two notes.", Charsets.UTF_8)
+        val emptyFile = java.io.File(tempDir, "Blank Draft.TXT")
+        emptyFile.writeText("", Charsets.UTF_8)
+
+        val importedId = backupManager.importExternalTextUri(android.net.Uri.fromFile(sampleFile)).getOrThrow()
+        val emptyId = backupManager.importExternalTextUri(android.net.Uri.fromFile(emptyFile)).getOrThrow()
+
+        val imported = freshRepo.getNoteWithItems(importedId)!!
+        assertEquals(NoteType.TEXT, imported.note.type)
+        assertEquals("Project_Brief", imported.note.title)
+        assertEquals("[ ] This should stay plain text\nLine two notes.", imported.note.body)
+
+        val blankImported = freshRepo.getNoteWithItems(emptyId)!!
+        assertEquals(NoteType.TEXT, blankImported.note.type)
+        assertEquals("Blank Draft", blankImported.note.title)
+        assertEquals("", blankImported.note.body)
+
+        // Exporting saved note uses heading as filename and omits heading inside .txt content
+        assertEquals("Project_Brief.txt", NoteExporter.buildSuggestedFileName(imported, ExportFormat.TEXT))
+        assertEquals("[ ] This should stay plain text\nLine two notes.", NoteExporter.formatAsPlainText(imported))
+
+        tempDir.deleteRecursively()
+        freshDb.close()
     }
 }

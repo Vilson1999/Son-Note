@@ -102,23 +102,33 @@ android {
         "META-INF/LGPL2.1",
         "META-INF/DEPENDENCIES",
         "META-INF/README*",
-        "META-INF/CHANGES",
+        "META-INF/CHANGES*",
         "META-INF/INDEX.LIST",
         "META-INF/*.txt",
         "META-INF/**/*.txt",
+        "META-INF/maven/**",
+        "META-INF/proguard/**",
         "META-INF/com/**",
         "DebugProbesKt.bin",
         "kotlin-tooling-metadata.json",
         "kotlin/*.kotlin_builtins",
         "kotlin/**/*.kotlin_builtins",
-        "**/*.kotlin_metadata"
+        "**/*.kotlin_metadata",
+        "**/*.proto",
+        ".readme"
       )
     }
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
-    includeInApk = true
-    includeInBundle = true
+    includeInApk = false
+    includeInBundle = false
+  }
+  androidComponents {
+    onVariants { variant ->
+      @Suppress("UnstableApiUsage")
+      variant.packaging.jniLibs.pickFirsts.add("**/libc++_shared.so")
+    }
   }
 }
 

@@ -591,97 +591,65 @@ class NoteBackupManager(
             val fileName = resolveContentDisplayName(uri)
             val rawContent = readTextFromUri(uri)
                 ?: error("Unable to read selected text file.")
-            importSingleTextNote(
-                titleFallbackName = fileName,
-                rawContent = rawContent
-            )
+            val heading = fileName
+                .substringAfterLast('/')
+                .substringAfterLast(':')
+                .replace(Regex("\\.txt$", RegexOption.IGNORE_CASE), "")
+                .trim()
+            val body = rawContent
+                .removePrefix("\uFEFF")
+                .replace("\r\n", "\n")
+                .replace('\r', '\n')
+            saveExternalTextNote(title = heading, body = body)
         }
     }
 
     suspend fun importSharedPlainText(subject: String?, body: String): Result<Long> = withContext(Dispatchers.IO) {
         runCatching {
-            val cleanBody = body.trimEnd()
+            val cleanBody = body
+                .removePrefix("\uFEFF")
+                .replace("\r\n", "\n")
+                .replace('\r', '\n')
+                .trimEnd()
             val cleanSubject = subject?.trim().orEmpty()
             if (cleanBody.isBlank() && cleanSubject.isBlank()) {
                 error("Shared text is empty.")
             }
-            val titleFallback = cleanSubject.ifBlank { "Shared Note" }
-            importSingleTextNote(
-                titleFallbackName = titleFallback,
-                rawContent = cleanBody
-            )
+            val heading = cleanSubject.ifBlank { "Shared Note" }
+            saveExternalTextNote(title = heading, body = cleanBody)
         }
     }
 
-    private suspend fun importSingleTextNote(
-        titleFallbackName: String,
-        rawContent: String
-    ): Long = backupMutex.withLock {
-        val parsed = parsePlainTextNote(titleFallbackName, rawContent) ?: ParsedBackupNote(
-            title = titleFallbackName
-                .removeSuffix(".txt")
-                .removeSuffix(".TXT")
-                .replace('_', ' ')
-                .trim()
-                .ifEmpty { "Untitled" }
-                .let { if (it == "Untitled") "" else it },
-            body = rawContent.trimEnd(),
-            type = NoteType.TEXT,
-            colorIndex = 0,
-            isPinned = false,
-            createdAt = System.currentTimeMillis(),
-            updatedAt = System.currentTimeMillis(),
-            items = emptyList(),
-            tagNames = emptyList()
-        )
-
+    private suspend fun saveExternalTextNote(
+        title: String,
+        body: String
+    ): Long {
+        val now = System.currentTimeMillis()
         val existingNotes = notesRepository.allNotesFlow.first()
         val matchingExisting = existingNotes.firstOrNull { existing ->
-            noteMatchesParsed(existing, parsed)
+            existing.note.type == NoteType.TEXT &&
+                existing.note.title.trim() == title.trim() &&
+                existing.note.body.trimEnd() == body.trimEnd()
         }
         if (matchingExisting != null) {
-            return@withLock matchingExisting.note.id
-        }
-
-        val existingTags = notesRepository.allTagsFlow.first()
-        val tagMap = existingTags.associateBy { it.name.lowercase() }.toMutableMap()
-        var nextTagColorIdx = existingTags.size
-        val tagIds = parsed.tagNames.mapNotNull { rawName ->
-            val key = rawName.lowercase()
-            val existingTag = tagMap[key]
-            if (existingTag != null) {
-                existingTag.id
-            } else {
-                val colorIdx = nextTagColorIdx % 20
-                val newId = notesRepository.createTag(rawName, colorIdx)
-                nextTagColorIdx++
-                if (newId > 0L) {
-                    tagMap[key] = TagEntity(id = newId, name = rawName, colorIndex = colorIdx)
-                    newId
-                } else {
-                    null
-                }
-            }
+            return matchingExisting.note.id
         }
 
         val savedId = notesRepository.saveNote(
             note = NoteEntity(
-                title = parsed.title,
-                body = parsed.body,
-                type = parsed.type,
-                colorIndex = parsed.colorIndex,
-                isPinned = parsed.isPinned,
-                headingTextSizeSp = parsed.headingTextSizeSp,
-                textSizeSp = parsed.textSizeSp,
-                textAlignment = parsed.textAlignment,
-                createdAt = parsed.createdAt,
-                updatedAt = parsed.updatedAt
+                title = title,
+                body = body,
+                type = NoteType.TEXT,
+                colorIndex = 0,
+                isPinned = false,
+                createdAt = now,
+                updatedAt = now
             ),
-            items = parsed.items,
-            tagIds = tagIds
+            items = emptyList(),
+            tagIds = emptyList()
         )
         triggerAutoBackupAsync()
-        savedId
+        return savedId
     }
 
     private fun resolveContentDisplayName(uri: Uri): String {
@@ -699,9 +667,17 @@ class NoteBackupManager(
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             }
         }.getOrNull()
-        return queried?.takeIf { it.isNotBlank() }
-            ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
-            ?: "Text Note.txt"
+        val cleanQueried = queried
+            ?.substringAfterLast('/')
+            ?.substringAfterLast(':')
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+        val cleanLastSegment = uri.lastPathSegment
+            ?.substringAfterLast('/')
+            ?.substringAfterLast(':')
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+        return cleanQueried ?: cleanLastSegment ?: "Text Note.txt"
     }
 
     private suspend fun scanConfiguredFolderInternal(): RestoreResult {

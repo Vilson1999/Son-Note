@@ -38,7 +38,9 @@ import com.example.ui.settings.SettingsScreen
 import com.example.ui.settings.SettingsViewModel
 import com.example.ui.splash.SplashScreen
 import com.example.ui.theme.FolioTheme
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 
 private object FolioRoutes {
     const val SPLASH = "splash"
@@ -61,7 +63,9 @@ private sealed interface ExternalOpenRequest {
 
 class MainActivity : ComponentActivity() {
 
-    private val externalOpenRequestFlow = MutableStateFlow<ExternalOpenRequest?>(null)
+    private val externalOpenRequests = Channel<ExternalOpenRequest>(Channel.BUFFERED)
+    @Volatile
+    private var hasInitialExternalRequest = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,7 +73,8 @@ class MainActivity : ComponentActivity() {
 
         val initialExternalRequest = parseExternalIntent(intent)
         if (initialExternalRequest != null) {
-            externalOpenRequestFlow.value = initialExternalRequest
+            hasInitialExternalRequest = true
+            externalOpenRequests.trySend(initialExternalRequest)
             intent?.action = null
         }
 
@@ -77,10 +82,9 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val settings by app.settingsRepository.settingsState.collectAsStateWithLifecycle()
-            val externalRequest by externalOpenRequestFlow.collectAsStateWithLifecycle()
             val lifecycleOwner = LocalLifecycleOwner.current
             val startDestination = remember {
-                if (initialExternalRequest != null) FolioRoutes.NOTES_LIST else FolioRoutes.SPLASH
+                if (hasInitialExternalRequest) FolioRoutes.NOTES_LIST else FolioRoutes.SPLASH
             }
             val navController = rememberNavController()
 
@@ -96,29 +100,36 @@ class MainActivity : ComponentActivity() {
                 app.backupManager.triggerAutoBackupAsync()
             }
 
-            LaunchedEffect(externalRequest) {
-                val request = externalRequest ?: return@LaunchedEffect
-                externalOpenRequestFlow.value = null
-                val result = when (request) {
-                    is ExternalOpenRequest.FileUri -> app.backupManager.importExternalTextUri(request.uri)
-                    is ExternalOpenRequest.PlainText -> app.backupManager.importSharedPlainText(
-                        subject = request.subject,
-                        body = request.body
-                    )
-                }
-                result.onSuccess { noteId ->
-                    navController.navigate(
-                        FolioRoutes.editorRoute(noteId = noteId, noteType = NoteType.TEXT)
-                    ) {
-                        popUpTo(FolioRoutes.NOTES_LIST) { inclusive = false }
-                        launchSingleTop = true
+            LaunchedEffect(Unit) {
+                externalOpenRequests.receiveAsFlow().collect { request ->
+                    val result = when (request) {
+                        is ExternalOpenRequest.FileUri -> app.backupManager.importExternalTextUri(request.uri)
+                        is ExternalOpenRequest.PlainText -> app.backupManager.importSharedPlainText(
+                            subject = request.subject,
+                            body = request.body
+                        )
                     }
-                }.onFailure { err ->
-                    Toast.makeText(
-                        this@MainActivity,
-                        err.localizedMessage ?: "Unable to open text file",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    result.onSuccess { noteId ->
+                        navController.currentBackStackEntryFlow.first()
+                        val currentRoute = navController.currentBackStackEntry?.destination?.route
+                        if (currentRoute == FolioRoutes.SPLASH) {
+                            navController.navigate(FolioRoutes.NOTES_LIST) {
+                                popUpTo(FolioRoutes.SPLASH) { inclusive = true }
+                                launchSingleTop = true
+                            }
+                        }
+                        navController.navigate(
+                            FolioRoutes.editorRoute(noteId = noteId, noteType = NoteType.TEXT)
+                        ) {
+                            popUpTo(FolioRoutes.NOTES_LIST) { inclusive = false }
+                        }
+                    }.onFailure { err ->
+                        Toast.makeText(
+                            this@MainActivity,
+                            err.localizedMessage ?: "Unable to open text file",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
             }
 
@@ -253,7 +264,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         parseExternalIntent(intent)?.let { request ->
-            externalOpenRequestFlow.value = request
+            externalOpenRequests.trySend(request)
             intent.action = null
         }
     }
@@ -265,20 +276,22 @@ class MainActivity : ComponentActivity() {
 
     private fun parseExternalIntent(intent: Intent?): ExternalOpenRequest? {
         if (intent == null) return null
+        val clipUri = intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
         return when (intent.action) {
             Intent.ACTION_VIEW, Intent.ACTION_EDIT -> {
-                intent.data?.let { ExternalOpenRequest.FileUri(it) }
+                (intent.data ?: clipUri)?.let { ExternalOpenRequest.FileUri(it) }
             }
             Intent.ACTION_SEND -> {
                 val streamUri = IntentCompat.getParcelableExtra(
                     intent,
                     Intent.EXTRA_STREAM,
                     Uri::class.java
-                )
+                ) ?: clipUri ?: intent.data
                 if (streamUri != null) {
                     ExternalOpenRequest.FileUri(streamUri)
                 } else {
                     val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+                        ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
                     if (!text.isNullOrBlank()) {
                         ExternalOpenRequest.PlainText(
                             subject = intent.getStringExtra(Intent.EXTRA_SUBJECT),

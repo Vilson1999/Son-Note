@@ -1,4 +1,5 @@
 # R8 minification & maximum compression rules for Son Note
+-optimizationpasses 5
 -keepattributes *Annotation*
 -repackageclasses 'o'
 -allowaccessmodification
@@ -12,6 +13,7 @@
     public static int d(...);
     public static int i(...);
     public static int w(...);
+    public static int wtf(...);
 }
 
 -assumenosideeffects class kotlin.jvm.internal.Intrinsics {
