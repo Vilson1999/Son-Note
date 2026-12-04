@@ -11,9 +11,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,6 +28,8 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.backup.NoteBackupManager
@@ -72,6 +77,8 @@ fun ExportNoteDialog(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var selectedFormat by remember { mutableStateOf(ExportFormat.PDF) }
+    var hasManualHeadingChoice by remember { mutableStateOf(false) }
+    var includeHeading by remember { mutableStateOf(true) }
     var isProcessing by remember { mutableStateOf(false) }
 
     val singleNote = notes.first()
@@ -86,7 +93,13 @@ fun ExportNoteDialog(
         if (uri != null) {
             coroutineScope.launch {
                 isProcessing = true
-                val result = noteExporter.exportToUri(uri, singleNote, selectedFormat, isDark)
+                val result = noteExporter.exportToUri(
+                    uri = uri,
+                    noteWithItems = singleNote,
+                    format = selectedFormat,
+                    isDark = isDark,
+                    includeHeading = includeHeading
+                )
                 isProcessing = false
                 result.onSuccess {
                     Toast.makeText(context, "Saved as ${selectedFormat.label}", Toast.LENGTH_SHORT).show()
@@ -108,7 +121,8 @@ fun ExportNoteDialog(
             val shareResult = noteExporter.createBatchShareIntent(
                 notes = notes,
                 format = selectedFormat,
-                isDark = isDark
+                isDark = isDark,
+                includeHeading = includeHeading
             )
             isProcessing = false
             shareResult.onSuccess { intent ->
@@ -132,7 +146,8 @@ fun ExportNoteDialog(
                 format = selectedFormat,
                 isDark = isDark,
                 backupFolderUri = backupFolderUri,
-                backupFolderName = backupFolderName
+                backupFolderName = backupFolderName,
+                includeHeading = includeHeading
             )
             isProcessing = false
             saveResult.onSuccess { savedLocation ->
@@ -214,7 +229,12 @@ fun ExportNoteDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .clickable(enabled = !isProcessing) { selectedFormat = format }
+                            .clickable(enabled = !isProcessing) {
+                                selectedFormat = format
+                                if (!hasManualHeadingChoice) {
+                                    includeHeading = format != ExportFormat.TEXT
+                                }
+                            }
                             .testTag("export_format_${format.name.lowercase()}")
                     ) {
                         Row(
@@ -265,6 +285,61 @@ fun ExportNoteDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 4.dp)
                     )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (includeHeading) {
+                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.38f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                    },
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (includeHeading) {
+                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .toggleable(
+                            value = includeHeading,
+                            enabled = !isProcessing,
+                            role = Role.Checkbox,
+                            onValueChange = { checked ->
+                                hasManualHeadingChoice = true
+                                includeHeading = checked
+                            }
+                        )
+                        .testTag("include_heading_checkbox_row")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = includeHeading,
+                            onCheckedChange = null,
+                            enabled = !isProcessing,
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = MaterialTheme.colorScheme.secondary,
+                                checkmarkColor = MaterialTheme.colorScheme.onSecondary
+                            ),
+                            modifier = Modifier.testTag("include_heading_checkbox")
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "Include Heading",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(2.dp))

@@ -527,4 +527,41 @@ class FolioNotesTest {
         tempDir.deleteRecursively()
         freshDb.close()
     }
+
+    @Test
+    fun `includeHeading option controls heading in text pdf and image exports while preserving heading filenames`() = runTest {
+        val noteId = repository.saveNote(
+            note = NoteEntity(
+                title = "Release Roadmap",
+                body = "Ship v1.0.2 with offline notes.",
+                type = NoteType.TEXT
+            ),
+            items = emptyList()
+        )
+        val loaded = repository.getNoteWithItems(noteId)!!
+
+        // Filenames always default to heading across PDF, IMAGE, TEXT
+        assertEquals("Release Roadmap.pdf", NoteExporter.buildSuggestedFileName(loaded, ExportFormat.PDF))
+        assertEquals("Release Roadmap.png", NoteExporter.buildSuggestedFileName(loaded, ExportFormat.IMAGE))
+        assertEquals("Release Roadmap.txt", NoteExporter.buildSuggestedFileName(loaded, ExportFormat.TEXT))
+
+        // Plain text includes heading at top only when includeHeading = true
+        val txtWithHeading = NoteExporter.formatAsPlainText(loaded, includeHeading = true)
+        assertTrue(txtWithHeading.startsWith("Release Roadmap"))
+        assertTrue(txtWithHeading.contains("Ship v1.0.2 with offline notes."))
+
+        val txtWithoutHeading = NoteExporter.formatAsPlainText(loaded, includeHeading = false)
+        assertFalse(txtWithoutHeading.contains("Release Roadmap"))
+        assertEquals("Ship v1.0.2 with offline notes.", txtWithoutHeading)
+
+        // PDF & PNG produce valid outputs for both includeHeading = true and false
+        val pdfWithHeading = NoteExporter.renderPdfBytes(loaded, includeHeading = true)
+        val pdfWithoutHeading = NoteExporter.renderPdfBytes(loaded, includeHeading = false)
+        assertTrue(pdfWithHeading.size > 100 && pdfWithoutHeading.size > 100)
+        assertEquals("%PDF-", String(pdfWithoutHeading.copyOfRange(0, 5), Charsets.US_ASCII))
+
+        val imgWithHeading = NoteExporter.renderImageBytes(loaded, isDark = false, includeHeading = true)
+        val imgWithoutHeading = NoteExporter.renderImageBytes(loaded, isDark = false, includeHeading = false)
+        assertTrue(imgWithHeading.size > 100 && imgWithoutHeading.size > 100)
+    }
 }

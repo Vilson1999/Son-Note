@@ -215,32 +215,52 @@ class NoteExporter(private val context: Context) {
             )
         }
 
-        fun formatAsPlainText(noteWithItems: NoteWithItems): String {
+        fun formatAsPlainText(
+            noteWithItems: NoteWithItems,
+            includeHeading: Boolean = false
+        ): String {
             val note = noteWithItems.note
-            if (note.type == NoteType.TEXT) {
-                return note.body.trimEnd()
+            val heading = note.title.trim()
+            val content = if (note.type == NoteType.TEXT) {
+                note.body.trimEnd()
+            } else {
+                val sb = StringBuilder()
+                val pending = noteWithItems.sortedItems.filterNot { it.isChecked }
+                val completed = noteWithItems.sortedItems.filter { it.isChecked }
+                pending.forEach { item ->
+                    sb.appendLine("[ ] ${item.text}")
+                }
+                completed.forEach { item ->
+                    sb.appendLine("[x] ${item.text}")
+                }
+                sb.toString().trimEnd()
             }
-            val sb = StringBuilder()
-            val pending = noteWithItems.sortedItems.filterNot { it.isChecked }
-            val completed = noteWithItems.sortedItems.filter { it.isChecked }
-            pending.forEach { item ->
-                sb.appendLine("[ ] ${item.text}")
+
+            if (!includeHeading || heading.isEmpty()) {
+                return content
             }
-            completed.forEach { item ->
-                sb.appendLine("[x] ${item.text}")
+            return if (content.isNotEmpty()) {
+                "$heading\n\n$content"
+            } else {
+                heading
             }
-            return sb.toString().trimEnd()
         }
 
-        fun renderPdfBytes(noteWithItems: NoteWithItems): ByteArray {
+        fun renderPdfBytes(
+            noteWithItems: NoteWithItems,
+            includeHeading: Boolean = true
+        ): ByteArray {
             return runCatching {
-                renderNativePdfBytes(noteWithItems)
+                renderNativePdfBytes(noteWithItems, includeHeading = includeHeading)
             }.getOrElse {
-                renderFallbackPdfBytes(noteWithItems)
+                renderFallbackPdfBytes(noteWithItems, includeHeading = includeHeading)
             }
         }
 
-        private fun renderNativePdfBytes(noteWithItems: NoteWithItems): ByteArray {
+        private fun renderNativePdfBytes(
+            noteWithItems: NoteWithItems,
+            includeHeading: Boolean = true
+        ): ByteArray {
             val pageWidth = 595
             val pageHeight = 842
             val marginH = 44f
@@ -326,13 +346,14 @@ class NoteExporter(private val context: Context) {
                 y = marginTop
             }
 
-            // Heading
-            val titleLayout = buildStaticLayout(titleText, titlePaint, contentWidth)
-            canvas.save()
-            canvas.translate(marginH, y)
-            titleLayout.draw(canvas)
-            canvas.restore()
-            y += titleLayout.height + 8f
+            if (includeHeading) {
+                val titleLayout = buildStaticLayout(titleText, titlePaint, contentWidth)
+                canvas.save()
+                canvas.translate(marginH, y)
+                titleLayout.draw(canvas)
+                canvas.restore()
+                y += titleLayout.height + 8f
+            }
 
             // Date + Tag metadata
             val metaLine = buildString {
@@ -447,8 +468,11 @@ class NoteExporter(private val context: Context) {
             }
         }
 
-        private fun renderFallbackPdfBytes(noteWithItems: NoteWithItems): ByteArray {
-            val lines = formatAsPlainText(noteWithItems)
+        private fun renderFallbackPdfBytes(
+            noteWithItems: NoteWithItems,
+            includeHeading: Boolean = true
+        ): ByteArray {
+            val lines = formatAsPlainText(noteWithItems, includeHeading = includeHeading)
                 .lines()
                 .flatMap { line ->
                     if (line.length <= 84) listOf(line)
@@ -503,7 +527,11 @@ class NoteExporter(private val context: Context) {
             return out.toByteArray()
         }
 
-        fun renderImageBytes(noteWithItems: NoteWithItems, isDark: Boolean = false): ByteArray {
+        fun renderImageBytes(
+            noteWithItems: NoteWithItems,
+            isDark: Boolean = false,
+            includeHeading: Boolean = true
+        ): ByteArray {
             val width = 1080
             val outerPad = 48f
             val cardPadH = 56f
@@ -539,7 +567,11 @@ class NoteExporter(private val context: Context) {
             }
 
             val titleText = note.title.trim().ifEmpty { "Untitled" }
-            val titleLayout = buildStaticLayout(titleText, titlePaint, contentWidth)
+            val titleLayout = if (includeHeading) {
+                buildStaticLayout(titleText, titlePaint, contentWidth)
+            } else {
+                null
+            }
             val metaLine = "Edited ${DateUtils.formatNoteDate(note.updatedAt)}"
             val metaLayout = buildStaticLayout(metaLine, metaPaint, contentWidth)
 
@@ -556,7 +588,9 @@ class NoteExporter(private val context: Context) {
             val completedLayouts = completed.map { buildStaticLayout(it.text, completedPaint, checklistTextWidth) }
 
             var cardContentHeight = 64f
-            cardContentHeight += titleLayout.height + 16f
+            if (titleLayout != null) {
+                cardContentHeight += titleLayout.height + 16f
+            }
             cardContentHeight += metaLayout.height + 16f
             if (noteWithItems.sortedTags.isNotEmpty()) cardContentHeight += 56f
             cardContentHeight += 36f // divider + gap
@@ -594,11 +628,13 @@ class NoteExporter(private val context: Context) {
             val left = outerPad + cardPadH
             var y = outerPad + 56f
 
-            canvas.save()
-            canvas.translate(left, y)
-            titleLayout.draw(canvas)
-            canvas.restore()
-            y += titleLayout.height + 14f
+            if (titleLayout != null) {
+                canvas.save()
+                canvas.translate(left, y)
+                titleLayout.draw(canvas)
+                canvas.restore()
+                y += titleLayout.height + 14f
+            }
 
             canvas.save()
             canvas.translate(left, y)
@@ -720,13 +756,19 @@ class NoteExporter(private val context: Context) {
         uri: Uri,
         noteWithItems: NoteWithItems,
         format: ExportFormat,
-        isDark: Boolean
+        isDark: Boolean,
+        includeHeading: Boolean = format != ExportFormat.TEXT
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val bytes: ByteArray = when (format) {
-                ExportFormat.TEXT -> formatAsPlainText(noteWithItems).toByteArray(Charsets.UTF_8)
-                ExportFormat.PDF -> renderPdfBytes(noteWithItems)
-                ExportFormat.IMAGE -> renderImageBytes(noteWithItems, isDark = isDark)
+                ExportFormat.TEXT -> formatAsPlainText(noteWithItems, includeHeading = includeHeading)
+                    .toByteArray(Charsets.UTF_8)
+                ExportFormat.PDF -> renderPdfBytes(noteWithItems, includeHeading = includeHeading)
+                ExportFormat.IMAGE -> renderImageBytes(
+                    noteWithItems,
+                    isDark = isDark,
+                    includeHeading = includeHeading
+                )
             }
             context.contentResolver.openOutputStream(uri, "wt")?.use { stream ->
                 stream.write(bytes)
@@ -740,14 +782,20 @@ class NoteExporter(private val context: Context) {
         format: ExportFormat,
         isDark: Boolean,
         backupFolderUri: String?,
-        backupFolderName: String
+        backupFolderName: String,
+        includeHeading: Boolean = format != ExportFormat.TEXT
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val fileName = buildSuggestedFileName(noteWithItems, format)
             val bytes = when (format) {
-                ExportFormat.TEXT -> formatAsPlainText(noteWithItems).toByteArray(Charsets.UTF_8)
-                ExportFormat.PDF -> renderPdfBytes(noteWithItems)
-                ExportFormat.IMAGE -> renderImageBytes(noteWithItems, isDark = isDark)
+                ExportFormat.TEXT -> formatAsPlainText(noteWithItems, includeHeading = includeHeading)
+                    .toByteArray(Charsets.UTF_8)
+                ExportFormat.PDF -> renderPdfBytes(noteWithItems, includeHeading = includeHeading)
+                ExportFormat.IMAGE -> renderImageBytes(
+                    noteWithItems,
+                    isDark = isDark,
+                    includeHeading = includeHeading
+                )
             }
 
             if (!backupFolderUri.isNullOrBlank()) {
@@ -781,7 +829,8 @@ class NoteExporter(private val context: Context) {
     suspend fun createBatchShareIntent(
         notes: List<NoteWithItems>,
         format: ExportFormat,
-        isDark: Boolean
+        isDark: Boolean,
+        includeHeading: Boolean = format != ExportFormat.TEXT
     ): Result<Intent> = withContext(Dispatchers.IO) {
         if (notes.isEmpty()) return@withContext Result.failure(IllegalArgumentException("No notes selected"))
 
@@ -794,9 +843,14 @@ class NoteExporter(private val context: Context) {
             notes.forEach { entry ->
                 val candidate = assignUniqueFileName(usedNames, entry, format)
                 val bytes = when (format) {
-                    ExportFormat.PDF -> renderPdfBytes(entry)
-                    ExportFormat.IMAGE -> renderImageBytes(entry, isDark = isDark)
-                    ExportFormat.TEXT -> formatAsPlainText(entry).toByteArray(Charsets.UTF_8)
+                    ExportFormat.PDF -> renderPdfBytes(entry, includeHeading = includeHeading)
+                    ExportFormat.IMAGE -> renderImageBytes(
+                        entry,
+                        isDark = isDark,
+                        includeHeading = includeHeading
+                    )
+                    ExportFormat.TEXT -> formatAsPlainText(entry, includeHeading = includeHeading)
+                        .toByteArray(Charsets.UTF_8)
                 }
                 val file = File(exportsDir, candidate)
                 file.writeBytes(bytes)
