@@ -564,4 +564,17 @@ class FolioNotesTest {
         val imgWithoutHeading = NoteExporter.renderImageBytes(loaded, isDark = false, includeHeading = false)
         assertTrue(imgWithHeading.size > 100 && imgWithoutHeading.size > 100)
     }
+
+    @Test
+    fun `default heading size is 22 and note or tick text size is 18`() = runTest {
+        val defaultTextNote = NoteEntity(title = "Text", body = "Body", type = NoteType.TEXT)
+        val defaultChecklist = NoteEntity(title = "Ticks", type = NoteType.CHECKLIST)
+
+        assertEquals(22, defaultTextNote.headingTextSizeSp)
+        assertEquals(18, defaultTextNote.textSizeSp)
+        assertEquals(22, defaultChecklist.headingTextSizeSp)
+        assertEquals(18, defaultChecklist.textSizeSp)
+        assertTrue(com.example.data.local.AVAILABLE_NOTE_TEXT_SIZES.contains(22))
+        assertTrue(com.example.data.local.AVAILABLE_NOTE_TEXT_SIZES.contains(18))
+    }
 }

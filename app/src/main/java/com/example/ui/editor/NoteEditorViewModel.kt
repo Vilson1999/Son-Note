@@ -8,8 +8,9 @@ import com.example.data.local.ChecklistItemEntity
 import com.example.data.local.NoteEntity
 import com.example.data.local.NoteTextAlignment
 import com.example.data.local.NoteType
+import com.example.data.local.DEFAULT_HEADING_TEXT_SIZE_SP
+import com.example.data.local.DEFAULT_NOTE_TEXT_SIZE_SP
 import com.example.data.local.NoteWithItems
-import com.example.data.local.ORIGINAL_NOTE_TEXT_SIZE_SP
 import com.example.data.local.TagEntity
 import com.example.data.preferences.AppSettings
 import com.example.data.preferences.SettingsRepository
@@ -47,8 +48,8 @@ data class NoteEditorUiState(
     val selectedTagIds: Set<Long> = emptySet(),
     val colorIndex: Int = 0,
     val isPinned: Boolean = false,
-    val headingTextSizeSp: Int = ORIGINAL_NOTE_TEXT_SIZE_SP,
-    val textSizeSp: Int = ORIGINAL_NOTE_TEXT_SIZE_SP,
+    val headingTextSizeSp: Int = DEFAULT_HEADING_TEXT_SIZE_SP,
+    val textSizeSp: Int = DEFAULT_NOTE_TEXT_SIZE_SP,
     val textAlignment: NoteTextAlignment = NoteTextAlignment.LEFT,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
@@ -142,8 +143,16 @@ class NoteEditorViewModel(
                         selectedTagIds = existing.tags.map { tag -> tag.id }.toSet(),
                         colorIndex = existing.note.colorIndex,
                         isPinned = existing.note.isPinned,
-                        headingTextSizeSp = existing.note.headingTextSizeSp,
-                        textSizeSp = existing.note.textSizeSp,
+                        headingTextSizeSp = if (existing.note.headingTextSizeSp > 0) {
+                            existing.note.headingTextSizeSp
+                        } else {
+                            DEFAULT_HEADING_TEXT_SIZE_SP
+                        },
+                        textSizeSp = if (existing.note.textSizeSp > 0) {
+                            existing.note.textSizeSp
+                        } else {
+                            DEFAULT_NOTE_TEXT_SIZE_SP
+                        },
                         textAlignment = existing.note.textAlignment,
                         createdAt = existing.note.createdAt,
                         updatedAt = existing.note.updatedAt

@@ -111,11 +111,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.export.NoteExporter
 import com.example.data.local.AVAILABLE_NOTE_TEXT_SIZES
+import com.example.data.local.DEFAULT_HEADING_TEXT_SIZE_SP
 import com.example.data.local.DEFAULT_NOTE_TEXT_SIZE_SP
 import com.example.data.local.NoteTextAlignment
 import com.example.data.local.NoteType
 import com.example.data.local.NoteWithItems
-import com.example.data.local.ORIGINAL_NOTE_TEXT_SIZE_SP
 import com.example.data.preferences.ThemeMode
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.ExportNoteDialog
@@ -313,16 +313,20 @@ fun NoteEditorScreen(
                         }
                     }
 
-                    // Text size selector (Original + 8, 10, 12, 14, 16, 18, 20 for selected heading or note/tick)
+                    // Text size selector for heading (default 22) or note/tick text (default 18)
                     Box {
                         val currentSelectedSize = if (activeTextTarget == EditorTextTarget.HEADING) {
-                            uiState.headingTextSizeSp
+                            if (uiState.headingTextSizeSp > 0) {
+                                uiState.headingTextSizeSp
+                            } else {
+                                DEFAULT_HEADING_TEXT_SIZE_SP
+                            }
                         } else {
-                            uiState.textSizeSp
-                        }
-                        val defaultTargetSp = when (activeTextTarget) {
-                            EditorTextTarget.HEADING -> 34
-                            EditorTextTarget.BODY -> DEFAULT_NOTE_TEXT_SIZE_SP
+                            if (uiState.textSizeSp > 0) {
+                                uiState.textSizeSp
+                            } else {
+                                DEFAULT_NOTE_TEXT_SIZE_SP
+                            }
                         }
                         val targetLabel = when {
                             activeTextTarget == EditorTextTarget.HEADING -> "Heading"
@@ -352,35 +356,6 @@ fun NoteEditorScreen(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                            val isOriginalSelected = currentSelectedSize == ORIGINAL_NOTE_TEXT_SIZE_SP
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "Original ($defaultTargetSp)",
-                                        fontWeight = if (isOriginalSelected) FontWeight.SemiBold else FontWeight.Normal
-                                    )
-                                },
-                                trailingIcon = {
-                                    if (isOriginalSelected) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Check,
-                                            contentDescription = "Selected",
-                                            modifier = Modifier.size(16.dp),
-                                            tint = MaterialTheme.colorScheme.secondary
-                                        )
-                                    }
-                                },
-                                onClick = {
-                                    textSizeMenuExpanded = false
-                                    if (activeTextTarget == EditorTextTarget.HEADING) {
-                                        viewModel.setHeadingTextSizeSp(ORIGINAL_NOTE_TEXT_SIZE_SP)
-                                    } else {
-                                        viewModel.setTextSizeSp(ORIGINAL_NOTE_TEXT_SIZE_SP)
-                                    }
-                                },
-                                modifier = Modifier.testTag("editor_text_size_original")
-                            )
 
                             AVAILABLE_NOTE_TEXT_SIZES.forEach { size ->
                                 val isSelected = currentSelectedSize == size
@@ -647,12 +622,11 @@ fun NoteEditorScreen(
                         .widthIn(max = 760.dp)
                         .align(Alignment.TopCenter)
                 ) {
-                    // Big Heading Text Input
-                    val defaultHeadingSp = 34
+                    // Heading Text Input (default 22sp)
                     val effectiveHeadingSp = if (uiState.headingTextSizeSp > 0) {
                         uiState.headingTextSizeSp
                     } else {
-                        defaultHeadingSp
+                        DEFAULT_HEADING_TEXT_SIZE_SP
                     }
                     val headingFontSize = effectiveHeadingSp.sp
                     val headingLineHeight = (effectiveHeadingSp * 1.25f).sp

@@ -12,11 +12,12 @@ import com.example.data.export.ExportFormat
 import com.example.data.export.NoteExporter
 import com.example.data.local.AVAILABLE_NOTE_TEXT_SIZES
 import com.example.data.local.ChecklistItemEntity
+import com.example.data.local.DEFAULT_HEADING_TEXT_SIZE_SP
+import com.example.data.local.DEFAULT_NOTE_TEXT_SIZE_SP
 import com.example.data.local.NoteEntity
 import com.example.data.local.NoteTextAlignment
 import com.example.data.local.NoteType
 import com.example.data.local.NoteWithItems
-import com.example.data.local.ORIGINAL_NOTE_TEXT_SIZE_SP
 import com.example.data.local.TagEntity
 import com.example.data.preferences.AppSettings
 import com.example.data.preferences.DEFAULT_GRID_COLUMNS
@@ -62,8 +63,8 @@ data class ParsedBackupNote(
     val type: NoteType,
     val colorIndex: Int,
     val isPinned: Boolean,
-    val headingTextSizeSp: Int = ORIGINAL_NOTE_TEXT_SIZE_SP,
-    val textSizeSp: Int = ORIGINAL_NOTE_TEXT_SIZE_SP,
+    val headingTextSizeSp: Int = DEFAULT_HEADING_TEXT_SIZE_SP,
+    val textSizeSp: Int = DEFAULT_NOTE_TEXT_SIZE_SP,
     val textAlignment: NoteTextAlignment = NoteTextAlignment.LEFT,
     val createdAt: Long,
     val updatedAt: Long,
@@ -149,8 +150,14 @@ class NoteBackupManager(
                     put("type", entry.note.type.name)
                     put("colorIndex", entry.note.colorIndex)
                     put("isPinned", entry.note.isPinned)
-                    put("headingTextSizeSp", entry.note.headingTextSizeSp)
-                    put("textSizeSp", entry.note.textSizeSp)
+                    put(
+                        "headingTextSizeSp",
+                        if (entry.note.headingTextSizeSp > 0) entry.note.headingTextSizeSp else DEFAULT_HEADING_TEXT_SIZE_SP
+                    )
+                    put(
+                        "textSizeSp",
+                        if (entry.note.textSizeSp > 0) entry.note.textSizeSp else DEFAULT_NOTE_TEXT_SIZE_SP
+                    )
                     put("textAlignment", entry.note.textAlignment.name)
                     put("createdAt", entry.note.createdAt)
                     put("updatedAt", entry.note.updatedAt)
@@ -232,17 +239,17 @@ class NoteBackupManager(
                     }
                 }
 
-                val rawHeadingSize = obj.optInt("headingTextSizeSp", ORIGINAL_NOTE_TEXT_SIZE_SP)
+                val rawHeadingSize = obj.optInt("headingTextSizeSp", DEFAULT_HEADING_TEXT_SIZE_SP)
                 val safeHeadingSize = if (rawHeadingSize in AVAILABLE_NOTE_TEXT_SIZES) {
                     rawHeadingSize
                 } else {
-                    ORIGINAL_NOTE_TEXT_SIZE_SP
+                    DEFAULT_HEADING_TEXT_SIZE_SP
                 }
-                val rawTextSize = obj.optInt("textSizeSp", ORIGINAL_NOTE_TEXT_SIZE_SP)
+                val rawTextSize = obj.optInt("textSizeSp", DEFAULT_NOTE_TEXT_SIZE_SP)
                 val safeTextSize = if (rawTextSize in AVAILABLE_NOTE_TEXT_SIZES) {
                     rawTextSize
                 } else {
-                    ORIGINAL_NOTE_TEXT_SIZE_SP
+                    DEFAULT_NOTE_TEXT_SIZE_SP
                 }
                 val alignStr = obj.optString("textAlignment", NoteTextAlignment.LEFT.name)
                 val safeAlign = runCatching { NoteTextAlignment.valueOf(alignStr) }
