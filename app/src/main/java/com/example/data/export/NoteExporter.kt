@@ -399,8 +399,8 @@ class NoteExporter(private val context: Context) {
             // Content
             val maxY = pageHeight - marginBottom
             val customBlocks = if (note.contentBlocksJson.isNotBlank()) {
-                NoteContentCodec.decode(note.contentBlocksJson, fallbackAlignment = note.textAlignment)
-                    .takeIf { NoteContentCodec.hasMixedOrCustomFormatting(it) || note.textAlignment != NoteTextAlignment.LEFT }
+                NoteContentCodec.decode(note.contentBlocksJson, fallbackAlignment = NoteTextAlignment.LEFT)
+                    .takeIf { NoteContentCodec.hasMixedOrCustomFormatting(it) || note.textSizeSp != DEFAULT_NOTE_TEXT_SIZE_SP }
             } else {
                 null
             }
@@ -677,8 +677,8 @@ class NoteExporter(private val context: Context) {
             val checklistTextWidth = (contentWidth - 52).coerceAtLeast(200)
 
             val customBlocks = if (note.contentBlocksJson.isNotBlank()) {
-                NoteContentCodec.decode(note.contentBlocksJson, fallbackAlignment = note.textAlignment)
-                    .takeIf { NoteContentCodec.hasMixedOrCustomFormatting(it) || note.textAlignment != NoteTextAlignment.LEFT }
+                NoteContentCodec.decode(note.contentBlocksJson, fallbackAlignment = NoteTextAlignment.LEFT)
+                    .takeIf { NoteContentCodec.hasMixedOrCustomFormatting(it) || note.textSizeSp != DEFAULT_NOTE_TEXT_SIZE_SP }
             } else {
                 null
             }

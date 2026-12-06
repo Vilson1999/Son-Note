@@ -593,6 +593,7 @@ fun NotesListScreen(
                         shadowElevation = 0.dp,
                         borderWidth = 1.dp,
                         tintAlpha = 0.88f,
+                        showLightEffects = false,
                         modifier = Modifier
                             .navigationBarsPadding()
                             .padding(bottom = 8.dp)

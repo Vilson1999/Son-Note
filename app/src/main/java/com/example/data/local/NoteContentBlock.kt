@@ -162,13 +162,13 @@ object NoteContentCodec {
     fun resolveBlocks(noteWithItems: NoteWithItems): List<NoteContentBlock> {
         val decoded = decode(
             json = noteWithItems.note.contentBlocksJson,
-            fallbackAlignment = noteWithItems.note.textAlignment
+            fallbackAlignment = NoteTextAlignment.LEFT
         )
         if (decoded.isNotEmpty()) {
             return decoded
         }
         val baseSize = NoteContentBlock.sanitizeSizeSp(noteWithItems.note.textSizeSp)
-        val legacyAlign = noteWithItems.note.textAlignment
+        val defaultBodyAlign = NoteTextAlignment.LEFT
         return if (noteWithItems.note.type == NoteType.CHECKLIST) {
             noteWithItems.sortedItems.map { item ->
                 NoteContentBlock(
@@ -176,7 +176,7 @@ object NoteContentCodec {
                     text = item.text,
                     isChecked = item.isChecked,
                     textSizeSp = baseSize,
-                    alignment = legacyAlign
+                    alignment = defaultBodyAlign
                 )
             }
         } else {
@@ -188,8 +188,8 @@ object NoteContentCodec {
                     text = body,
                     textSizeSp = baseSize,
                     paragraphSizesSp = List(paraCount) { baseSize },
-                    alignment = legacyAlign,
-                    paragraphAlignments = List(paraCount) { legacyAlign }
+                    alignment = defaultBodyAlign,
+                    paragraphAlignments = List(paraCount) { defaultBodyAlign }
                 )
             )
         }

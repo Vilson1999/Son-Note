@@ -36,7 +36,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -47,8 +46,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.R
-import com.example.ui.components.LocalWaterDropUiEnabled
-import com.example.ui.components.waterDropIconRim
 import com.example.ui.theme.NewsreaderFontFamily
 import com.example.ui.theme.PlusJakartaSansFontFamily
 import kotlinx.coroutines.delay
@@ -60,8 +57,6 @@ fun SplashScreen(
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val waterDropEnabled = LocalWaterDropUiEnabled.current
-    val isDark = colorScheme.surface.luminance() < 0.5f
     val logoScale = remember { Animatable(0.86f) }
     val contentAlpha = remember { Animatable(0f) }
     var hasNavigated by remember { mutableStateOf(false) }
@@ -121,13 +116,9 @@ fun SplashScreen(
                     .testTag("splash_logo"),
                 shape = CircleShape,
                 color = colorScheme.surface,
-                shadowElevation = if (waterDropEnabled) 0.dp else 12.dp,
-                tonalElevation = if (waterDropEnabled) 0.dp else 4.dp,
-                border = if (waterDropEnabled) {
-                    null
-                } else {
-                    BorderStroke(2.dp, colorScheme.outlineVariant)
-                }
+                shadowElevation = 12.dp,
+                tonalElevation = 4.dp,
+                border = BorderStroke(2.dp, colorScheme.outlineVariant)
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.ic_launcher_art),
@@ -136,12 +127,6 @@ fun SplashScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(CircleShape)
-                        .waterDropIconRim(
-                            enabled = waterDropEnabled,
-                            shape = CircleShape,
-                            isDark = isDark,
-                            borderWidth = 2.dp
-                        )
                 )
             }
 

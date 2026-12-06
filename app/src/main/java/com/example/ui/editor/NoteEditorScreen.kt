@@ -369,7 +369,7 @@ fun NoteEditorScreen(
                         }
                     }
 
-                    // Text size selector for heading (default 22) or active paragraph / tick row (default 18)
+                    // Text size selector for heading (default 26) or active paragraph / tick row (default 18)
                     Box {
                         val currentSelectedSize = if (activeTextTarget == EditorTextTarget.HEADING) {
                             if (uiState.headingTextSizeSp > 0) {
@@ -804,7 +804,8 @@ fun NoteEditorScreen(
                             tintColor = fabContainerColor,
                             isDark = isDark,
                             borderWidth = 1.dp,
-                            tintAlpha = 0.88f
+                            tintAlpha = 0.88f,
+                            showLightEffects = false
                         )
                         .clickable(
                             interactionSource = interactionSource,

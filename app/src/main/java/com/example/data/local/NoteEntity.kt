@@ -14,7 +14,7 @@ data class NoteEntity(
     val isPinned: Boolean = false,
     val headingTextSizeSp: Int = DEFAULT_HEADING_TEXT_SIZE_SP,
     val textSizeSp: Int = DEFAULT_NOTE_TEXT_SIZE_SP,
-    val textAlignment: NoteTextAlignment = NoteTextAlignment.LEFT,
+    val textAlignment: NoteTextAlignment = DEFAULT_HEADING_ALIGNMENT,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val contentBlocksJson: String = ""

@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.backup.NoteBackupManager
 import com.example.data.local.ChecklistItemEntity
 import com.example.data.local.ContentBlockKind
+import com.example.data.local.DEFAULT_HEADING_ALIGNMENT
 import com.example.data.local.DEFAULT_HEADING_TEXT_SIZE_SP
 import com.example.data.local.DEFAULT_NOTE_TEXT_SIZE_SP
 import com.example.data.local.NoteContentBlock
@@ -88,7 +89,7 @@ data class NoteEditorUiState(
     val isPinned: Boolean = false,
     val headingTextSizeSp: Int = DEFAULT_HEADING_TEXT_SIZE_SP,
     val textSizeSp: Int = DEFAULT_NOTE_TEXT_SIZE_SP,
-    val headingAlignment: NoteTextAlignment = NoteTextAlignment.LEFT,
+    val headingAlignment: NoteTextAlignment = DEFAULT_HEADING_ALIGNMENT,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val isDeleted: Boolean = false
@@ -258,7 +259,7 @@ class NoteEditorViewModel(
                             text = contentBlock.text,
                             paragraphSizesSp = contentBlock.normalizedParagraphSizes(),
                             paragraphAlignments = contentBlock.normalizedParagraphAlignments(
-                                defaultAlignment = existing.note.textAlignment
+                                defaultAlignment = contentBlock.alignment
                             )
                         )
                     }
@@ -267,7 +268,7 @@ class NoteEditorViewModel(
                         listOf(
                             createTickBlock(
                                 textSizeSp = existing.note.textSizeSp,
-                                alignment = existing.note.textAlignment
+                                alignment = NoteTextAlignment.LEFT
                             )
                         )
                     } else {
@@ -275,7 +276,7 @@ class NoteEditorViewModel(
                             createTextBlock(
                                 text = existing.note.body,
                                 paragraphSizesSp = listOf(existing.note.textSizeSp),
-                                paragraphAlignments = listOf(existing.note.textAlignment)
+                                paragraphAlignments = listOf(NoteTextAlignment.LEFT)
                             )
                         )
                     }

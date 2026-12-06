@@ -72,7 +72,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -93,7 +92,6 @@ import com.example.data.preferences.AVAILABLE_GRID_ROWS
 import com.example.ui.components.MaterialAppBackground
 import com.example.ui.components.WaterDropIconBadge
 import com.example.ui.components.WaterDropIconButton
-import com.example.ui.components.waterDropIconRim
 import com.example.ui.theme.NewsreaderFontFamily
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -388,8 +386,7 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.weight(1f))
 
                         SettingsAppFooter(
-                            materialUiEnabled = materialUiEnabled,
-                            waterDropUiEnabled = waterDropUiEnabled
+                            materialUiEnabled = materialUiEnabled
                         )
                     }
                 }
@@ -635,10 +632,8 @@ private fun MaterialToggleRow(
 
 @Composable
 private fun SettingsAppFooter(
-    materialUiEnabled: Boolean,
-    waterDropUiEnabled: Boolean
+    materialUiEnabled: Boolean
 ) {
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -654,19 +649,15 @@ private fun SettingsAppFooter(
             } else {
                 MaterialTheme.colorScheme.surface
             },
-            shadowElevation = if (waterDropUiEnabled) 10.dp else if (materialUiEnabled) 6.dp else 4.dp,
-            border = if (waterDropUiEnabled) {
-                null
-            } else {
-                BorderStroke(
-                    width = 1.5.dp,
-                    color = if (materialUiEnabled) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant
-                    }
-                )
-            },
+            shadowElevation = if (materialUiEnabled) 6.dp else 4.dp,
+            border = BorderStroke(
+                width = 1.5.dp,
+                color = if (materialUiEnabled) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant
+                }
+            ),
             modifier = Modifier
                 .size(64.dp)
                 .testTag("settings_footer_icon")
@@ -678,12 +669,6 @@ private fun SettingsAppFooter(
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(CircleShape)
-                    .waterDropIconRim(
-                        enabled = waterDropUiEnabled,
-                        shape = CircleShape,
-                        isDark = isDark,
-                        borderWidth = 1.5.dp
-                    )
             )
         }
 

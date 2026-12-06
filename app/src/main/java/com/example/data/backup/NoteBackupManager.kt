@@ -12,6 +12,7 @@ import com.example.data.export.ExportFormat
 import com.example.data.export.NoteExporter
 import com.example.data.local.AVAILABLE_NOTE_TEXT_SIZES
 import com.example.data.local.ChecklistItemEntity
+import com.example.data.local.DEFAULT_HEADING_ALIGNMENT
 import com.example.data.local.DEFAULT_HEADING_TEXT_SIZE_SP
 import com.example.data.local.DEFAULT_NOTE_TEXT_SIZE_SP
 import com.example.data.local.NoteEntity
@@ -67,7 +68,7 @@ data class ParsedBackupNote(
     val isPinned: Boolean,
     val headingTextSizeSp: Int = DEFAULT_HEADING_TEXT_SIZE_SP,
     val textSizeSp: Int = DEFAULT_NOTE_TEXT_SIZE_SP,
-    val textAlignment: NoteTextAlignment = NoteTextAlignment.LEFT,
+    val textAlignment: NoteTextAlignment = DEFAULT_HEADING_ALIGNMENT,
     val createdAt: Long,
     val updatedAt: Long,
     val items: List<ChecklistItemEntity>,
@@ -288,9 +289,9 @@ class NoteBackupManager(
                 } else {
                     DEFAULT_NOTE_TEXT_SIZE_SP
                 }
-                val alignStr = obj.optString("textAlignment", NoteTextAlignment.LEFT.name)
+                val alignStr = obj.optString("textAlignment", DEFAULT_HEADING_ALIGNMENT.name)
                 val safeAlign = runCatching { NoteTextAlignment.valueOf(alignStr) }
-                    .getOrDefault(NoteTextAlignment.LEFT)
+                    .getOrDefault(DEFAULT_HEADING_ALIGNMENT)
 
                 notes.add(
                     ParsedBackupNote(

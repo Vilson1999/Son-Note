@@ -573,16 +573,30 @@ class FolioNotesTest {
     }
 
     @Test
-    fun `default heading size is 22 and note or tick text size is 18`() = runTest {
+    fun `default heading size is 26 centered and note or tick text size is 18 left aligned`() = runTest {
         val defaultTextNote = NoteEntity(title = "Text", body = "Body", type = NoteType.TEXT)
         val defaultChecklist = NoteEntity(title = "Ticks", type = NoteType.CHECKLIST)
 
-        assertEquals(22, defaultTextNote.headingTextSizeSp)
+        assertEquals(26, defaultTextNote.headingTextSizeSp)
         assertEquals(18, defaultTextNote.textSizeSp)
-        assertEquals(22, defaultChecklist.headingTextSizeSp)
+        assertEquals(com.example.data.local.NoteTextAlignment.CENTER, defaultTextNote.textAlignment)
+        assertEquals(26, defaultChecklist.headingTextSizeSp)
         assertEquals(18, defaultChecklist.textSizeSp)
-        assertTrue(com.example.data.local.AVAILABLE_NOTE_TEXT_SIZES.contains(22))
+        assertEquals(com.example.data.local.NoteTextAlignment.CENTER, defaultChecklist.textAlignment)
+        assertTrue(com.example.data.local.AVAILABLE_NOTE_TEXT_SIZES.contains(26))
         assertTrue(com.example.data.local.AVAILABLE_NOTE_TEXT_SIZES.contains(18))
+
+        val settingsRepo = SettingsRepository(context)
+        val editorVm = com.example.ui.editor.NoteEditorViewModel(
+            initialNoteId = 0L,
+            initialNoteType = NoteType.TEXT,
+            notesRepository = repository,
+            settingsRepository = settingsRepo
+        )
+        assertEquals(26, editorVm.uiState.value.headingTextSizeSp)
+        assertEquals(com.example.data.local.NoteTextAlignment.CENTER, editorVm.uiState.value.headingAlignment)
+        assertEquals(18, editorVm.uiState.value.activeBodyTextSizeSp())
+        assertEquals(com.example.data.local.NoteTextAlignment.LEFT, editorVm.uiState.value.activeBodyAlignment())
     }
 
     @Test
