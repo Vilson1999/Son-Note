@@ -69,7 +69,8 @@ data class ParsedBackupNote(
     val createdAt: Long,
     val updatedAt: Long,
     val items: List<ChecklistItemEntity>,
-    val tagNames: List<String>
+    val tagNames: List<String>,
+    val contentBlocksJson: String = ""
 )
 
 class NoteBackupManager(
@@ -126,6 +127,7 @@ class NoteBackupManager(
                     put("gridColumns", settings.gridColumns)
                     put("materialDesignUiEnabled", settings.materialDesignUiEnabled)
                     put("materialDesignThemeEnabled", settings.materialDesignThemeEnabled)
+                    put("waterDropUiEnabled", settings.waterDropUiEnabled)
                 }
                 root.put("settings", settingsObj)
             }
@@ -159,6 +161,9 @@ class NoteBackupManager(
                         if (entry.note.textSizeSp > 0) entry.note.textSizeSp else DEFAULT_NOTE_TEXT_SIZE_SP
                     )
                     put("textAlignment", entry.note.textAlignment.name)
+                    if (entry.note.contentBlocksJson.isNotBlank()) {
+                        put("contentBlocksJson", entry.note.contentBlocksJson)
+                    }
                     put("createdAt", entry.note.createdAt)
                     put("updatedAt", entry.note.updatedAt)
                 }
@@ -268,7 +273,8 @@ class NoteBackupManager(
                         createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
                         updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
                         items = items,
-                        tagNames = tagNames
+                        tagNames = tagNames,
+                        contentBlocksJson = obj.optString("contentBlocksJson", "")
                     )
                 )
             }
@@ -288,7 +294,8 @@ class NoteBackupManager(
                     gridRows = sObj.optInt("gridRows", DEFAULT_GRID_ROWS).coerceIn(1, 5),
                     gridColumns = sObj.optInt("gridColumns", DEFAULT_GRID_COLUMNS).coerceIn(1, 4),
                     materialDesignUiEnabled = sObj.optBoolean("materialDesignUiEnabled", true),
-                    materialDesignThemeEnabled = sObj.optBoolean("materialDesignThemeEnabled", true)
+                    materialDesignThemeEnabled = sObj.optBoolean("materialDesignThemeEnabled", true),
+                    waterDropUiEnabled = sObj.optBoolean("waterDropUiEnabled", true)
                 )
             }
 
@@ -1028,7 +1035,8 @@ class NoteBackupManager(
                         textSizeSp = parsed.textSizeSp,
                         textAlignment = parsed.textAlignment,
                         createdAt = parsed.createdAt,
-                        updatedAt = parsed.updatedAt
+                        updatedAt = parsed.updatedAt,
+                        contentBlocksJson = parsed.contentBlocksJson
                     ),
                     items = parsed.items,
                     tagIds = tagIds

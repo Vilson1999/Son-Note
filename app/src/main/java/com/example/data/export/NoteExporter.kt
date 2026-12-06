@@ -33,6 +33,10 @@ import android.text.TextPaint
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.FileProvider
 import com.example.data.backup.NoteBackupManager
+import com.example.data.local.ContentBlockKind
+import com.example.data.local.DEFAULT_NOTE_TEXT_SIZE_SP
+import com.example.data.local.NoteContentBlock
+import com.example.data.local.NoteContentCodec
 import com.example.data.local.NoteType
 import com.example.data.local.NoteWithItems
 import com.example.ui.theme.TagColor
@@ -71,6 +75,11 @@ enum class ExportFormat(
 }
 
 class NoteExporter(private val context: Context) {
+
+    private sealed interface ImageExportEntry {
+        data class TextPara(val layout: StaticLayout, val extraGap: Float) : ImageExportEntry
+        data class TickRow(val layout: StaticLayout, val checked: Boolean) : ImageExportEntry
+    }
 
     companion object {
         fun buildSuggestedFileName(noteWithItems: NoteWithItems, format: ExportFormat): String {
@@ -221,7 +230,14 @@ class NoteExporter(private val context: Context) {
         ): String {
             val note = noteWithItems.note
             val heading = note.title.trim()
-            val content = if (note.type == NoteType.TEXT) {
+            val blocks = if (note.contentBlocksJson.isNotBlank()) {
+                NoteContentCodec.decode(note.contentBlocksJson)
+            } else {
+                emptyList()
+            }
+            val content = if (blocks.isNotEmpty() && blocks.any { it.kind == ContentBlockKind.TEXT } && blocks.any { it.kind == ContentBlockKind.TICK }) {
+                NoteContentCodec.flattenToPlainText(blocks)
+            } else if (note.type == NoteType.TEXT) {
                 note.body.trimEnd()
             } else {
                 val sb = StringBuilder()
@@ -376,7 +392,88 @@ class NoteExporter(private val context: Context) {
 
             // Content
             val maxY = pageHeight - marginBottom
-            if (note.type == NoteType.TEXT) {
+            val customBlocks = if (note.contentBlocksJson.isNotBlank()) {
+                NoteContentCodec.decode(note.contentBlocksJson)
+                    .takeIf { NoteContentCodec.hasMixedOrCustomFormatting(it) }
+            } else {
+                null
+            }
+
+            fun drawChecklistItemWithSize(text: String, checked: Boolean, sizeSp: Int = DEFAULT_NOTE_TEXT_SIZE_SP) {
+                val textWidth = (contentWidth - 24).coerceAtLeast(100)
+                val scaledSize = 12.5f * (sizeSp.toFloat() / DEFAULT_NOTE_TEXT_SIZE_SP.toFloat())
+                val paint = TextPaint(if (checked) completedPaint else bodyPaint).apply {
+                    textSize = scaledSize
+                }
+                val itemLayout = buildStaticLayout(text, paint, textWidth)
+                val blockHeight = itemLayout.height.toFloat().coerceAtLeast(18f)
+                if (y + blockHeight > maxY) {
+                    startNewPage()
+                }
+
+                val boxSize = 12f
+                val boxTop = y + (scaledSize * 0.18f).coerceAtLeast(2f)
+                val boxRect = RectF(marginH, boxTop, marginH + boxSize, boxTop + boxSize)
+                if (checked) {
+                    canvas.drawRoundRect(boxRect, 3f, 3f, checkboxFillPaint)
+                    canvas.drawLine(marginH + 3f, boxTop + 6f, marginH + 5.3f, boxTop + 8.5f, checkmarkPaint)
+                    canvas.drawLine(marginH + 5.3f, boxTop + 8.5f, marginH + 9.2f, boxTop + 3.6f, checkmarkPaint)
+                } else {
+                    canvas.drawRoundRect(boxRect, 3f, 3f, checkboxStrokePaint)
+                }
+
+                canvas.save()
+                canvas.translate(marginH + 22f, y)
+                itemLayout.draw(canvas)
+                canvas.restore()
+                y += blockHeight + 8f
+            }
+
+            fun drawTextParagraphs(text: String, paraSizes: List<Int>) {
+                val paragraphs = text.split("\n")
+                paragraphs.forEachIndexed { idx, para ->
+                    val sizeSp = paraSizes.getOrElse(idx) { DEFAULT_NOTE_TEXT_SIZE_SP }
+                    val scaledSize = 12.5f * (sizeSp.toFloat() / DEFAULT_NOTE_TEXT_SIZE_SP.toFloat())
+                    val paraPaint = TextPaint(bodyPaint).apply { textSize = scaledSize }
+                    if (para.isEmpty()) {
+                        y += (scaledSize * 0.95f).coerceAtLeast(10f)
+                        if (y > maxY) startNewPage()
+                    } else {
+                        val layout = buildStaticLayout(para, paraPaint, contentWidth)
+                        if (y + layout.height > maxY && layout.height <= (maxY - marginTop)) {
+                            startNewPage()
+                        }
+                        for (lineIndex in 0 until layout.lineCount) {
+                            val lineHeight = layout.getLineBottom(lineIndex) - layout.getLineTop(lineIndex)
+                            if (y + lineHeight > maxY) {
+                                startNewPage()
+                            }
+                            val start = layout.getLineStart(lineIndex)
+                            val end = layout.getLineEnd(lineIndex)
+                            val lineStr = para.substring(start, end)
+                            canvas.drawText(lineStr, marginH, y - layout.getLineAscent(lineIndex), paraPaint)
+                            y += lineHeight
+                        }
+                        y += 6f
+                    }
+                }
+            }
+
+            if (customBlocks != null) {
+                customBlocks.forEach { block ->
+                    if (block.kind == ContentBlockKind.TEXT) {
+                        if (block.text.isNotEmpty()) {
+                            drawTextParagraphs(block.text, block.normalizedParagraphSizes())
+                        }
+                    } else if (block.text.isNotBlank()) {
+                        drawChecklistItemWithSize(
+                            text = block.text.trim(),
+                            checked = block.isChecked,
+                            sizeSp = NoteContentBlock.sanitizeSizeSp(block.textSizeSp)
+                        )
+                    }
+                }
+            } else if (note.type == NoteType.TEXT) {
                 val paragraphs = note.body.ifBlank { "" }.split("\n")
                 paragraphs.forEach { para ->
                     if (para.isEmpty()) {
@@ -405,46 +502,7 @@ class NoteExporter(private val context: Context) {
                 val pending = noteWithItems.sortedItems.filterNot { it.isChecked }
                 val completed = noteWithItems.sortedItems.filter { it.isChecked }
 
-                fun drawChecklistItem(text: String, checked: Boolean) {
-                    val textWidth = (contentWidth - 24).coerceAtLeast(100)
-                    val paint = if (checked) completedPaint else bodyPaint
-                    val itemLayout = buildStaticLayout(text, paint, textWidth)
-                    val blockHeight = itemLayout.height.toFloat().coerceAtLeast(18f)
-                    if (y + blockHeight > maxY) {
-                        startNewPage()
-                    }
-
-                    val boxSize = 12f
-                    val boxTop = y + 2f
-                    val boxRect = RectF(marginH, boxTop, marginH + boxSize, boxTop + boxSize)
-                    if (checked) {
-                        canvas.drawRoundRect(boxRect, 3f, 3f, checkboxFillPaint)
-                        canvas.drawLine(
-                            marginH + 3f,
-                            boxTop + 6f,
-                            marginH + 5.3f,
-                            boxTop + 8.5f,
-                            checkmarkPaint
-                        )
-                        canvas.drawLine(
-                            marginH + 5.3f,
-                            boxTop + 8.5f,
-                            marginH + 9.2f,
-                            boxTop + 3.6f,
-                            checkmarkPaint
-                        )
-                    } else {
-                        canvas.drawRoundRect(boxRect, 3f, 3f, checkboxStrokePaint)
-                    }
-
-                    canvas.save()
-                    canvas.translate(marginH + 22f, y)
-                    itemLayout.draw(canvas)
-                    canvas.restore()
-                    y += blockHeight + 8f
-                }
-
-                pending.forEach { drawChecklistItem(it.text, checked = false) }
+                pending.forEach { drawChecklistItemWithSize(it.text, checked = false) }
                 if (completed.isNotEmpty()) {
                     if (y + 30f > maxY) startNewPage()
                     y += 8f
@@ -452,7 +510,7 @@ class NoteExporter(private val context: Context) {
                     y += 16f
                     canvas.drawText("Completed (${completed.size})", marginH, y, metaPaint)
                     y += 14f
-                    completed.forEach { drawChecklistItem(it.text, checked = true) }
+                    completed.forEach { drawChecklistItemWithSize(it.text, checked = true) }
                 }
             }
 
@@ -579,13 +637,61 @@ class NoteExporter(private val context: Context) {
             val completed = noteWithItems.sortedItems.filter { it.isChecked }
             val checklistTextWidth = (contentWidth - 52).coerceAtLeast(200)
 
-            val bodyLayout = if (note.type == NoteType.TEXT && note.body.isNotBlank()) {
+            val customBlocks = if (note.contentBlocksJson.isNotBlank()) {
+                NoteContentCodec.decode(note.contentBlocksJson)
+                    .takeIf { NoteContentCodec.hasMixedOrCustomFormatting(it) }
+            } else {
+                null
+            }
+
+            val customEntries = customBlocks?.let { blocks ->
+                val list = mutableListOf<ImageExportEntry>()
+                blocks.forEach { block ->
+                    if (block.kind == ContentBlockKind.TEXT) {
+                        val sizes = block.normalizedParagraphSizes()
+                        block.text.split("\n").forEachIndexed { idx, para ->
+                            val sizeSp = sizes.getOrElse(idx) { DEFAULT_NOTE_TEXT_SIZE_SP }
+                            val scaled = 32f * (sizeSp.toFloat() / DEFAULT_NOTE_TEXT_SIZE_SP.toFloat())
+                            if (para.isEmpty()) {
+                                val emptyLayout = buildStaticLayout(" ", TextPaint(bodyPaint).apply { textSize = scaled }, contentWidth)
+                                list.add(ImageExportEntry.TextPara(emptyLayout, 8f))
+                            } else {
+                                val paint = TextPaint(bodyPaint).apply { textSize = scaled }
+                                list.add(ImageExportEntry.TextPara(buildStaticLayout(para, paint, contentWidth), 12f))
+                            }
+                        }
+                    } else if (block.text.isNotBlank()) {
+                        val sizeSp = NoteContentBlock.sanitizeSizeSp(block.textSizeSp)
+                        val scaled = 32f * (sizeSp.toFloat() / DEFAULT_NOTE_TEXT_SIZE_SP.toFloat())
+                        val paint = TextPaint(if (block.isChecked) completedPaint else bodyPaint).apply {
+                            textSize = scaled
+                        }
+                        list.add(
+                            ImageExportEntry.TickRow(
+                                layout = buildStaticLayout(block.text.trim(), paint, checklistTextWidth),
+                                checked = block.isChecked
+                            )
+                        )
+                    }
+                }
+                list
+            }
+
+            val bodyLayout = if (customEntries == null && note.type == NoteType.TEXT && note.body.isNotBlank()) {
                 buildStaticLayout(note.body.trimEnd(), bodyPaint, contentWidth)
             } else {
                 null
             }
-            val pendingLayouts = pending.map { buildStaticLayout(it.text, bodyPaint, checklistTextWidth) }
-            val completedLayouts = completed.map { buildStaticLayout(it.text, completedPaint, checklistTextWidth) }
+            val pendingLayouts = if (customEntries == null) {
+                pending.map { buildStaticLayout(it.text, bodyPaint, checklistTextWidth) }
+            } else {
+                emptyList()
+            }
+            val completedLayouts = if (customEntries == null) {
+                completed.map { buildStaticLayout(it.text, completedPaint, checklistTextWidth) }
+            } else {
+                emptyList()
+            }
 
             var cardContentHeight = 64f
             if (titleLayout != null) {
@@ -595,7 +701,19 @@ class NoteExporter(private val context: Context) {
             if (noteWithItems.sortedTags.isNotEmpty()) cardContentHeight += 56f
             cardContentHeight += 36f // divider + gap
 
-            if (note.type == NoteType.TEXT) {
+            if (customEntries != null) {
+                if (customEntries.isEmpty()) {
+                    cardContentHeight += 80f
+                } else {
+                    customEntries.forEach { entry ->
+                        cardContentHeight += when (entry) {
+                            is ImageExportEntry.TextPara -> entry.layout.height + entry.extraGap
+                            is ImageExportEntry.TickRow -> entry.layout.height.coerceAtLeast(36) + 20f
+                        }
+                    }
+                    cardContentHeight += 24f
+                }
+            } else if (note.type == NoteType.TEXT) {
                 cardContentHeight += (bodyLayout?.height ?: 80) + 40f
             } else {
                 pendingLayouts.forEach { cardContentHeight += it.height.coerceAtLeast(36) + 20f }
@@ -689,7 +807,41 @@ class NoteExporter(private val context: Context) {
             }
 
             val contentBottomLimit = totalHeight - outerPad - 82f
-            if (note.type == NoteType.TEXT) {
+            fun drawRow(layout: StaticLayout, checked: Boolean) {
+                if (y + layout.height > contentBottomLimit) return
+                val boxTop = y + 6f
+                val boxSize = 28f
+                val boxRect = RectF(left, boxTop, left + boxSize, boxTop + boxSize)
+                if (checked) {
+                    canvas.drawRoundRect(boxRect, 7f, 7f, checkFill)
+                    canvas.drawLine(left + 7f, boxTop + 14f, left + 12.5f, boxTop + 20f, checkMark)
+                    canvas.drawLine(left + 12.5f, boxTop + 20f, left + 21.5f, boxTop + 8.5f, checkMark)
+                } else {
+                    canvas.drawRoundRect(boxRect, 7f, 7f, checkStroke)
+                }
+                canvas.save()
+                canvas.translate(left + 48f, y)
+                layout.draw(canvas)
+                canvas.restore()
+                y += layout.height.coerceAtLeast(36) + 20f
+            }
+
+            if (customEntries != null) {
+                customEntries.forEach { entry ->
+                    when (entry) {
+                        is ImageExportEntry.TextPara -> {
+                            if (y + entry.layout.height <= contentBottomLimit) {
+                                canvas.save()
+                                canvas.translate(left, y)
+                                entry.layout.draw(canvas)
+                                canvas.restore()
+                            }
+                            y += entry.layout.height + entry.extraGap
+                        }
+                        is ImageExportEntry.TickRow -> drawRow(entry.layout, entry.checked)
+                    }
+                }
+            } else if (note.type == NoteType.TEXT) {
                 if (bodyLayout != null) {
                     canvas.save()
                     canvas.clipRect(left, y, width - outerPad - cardPadH, contentBottomLimit)
@@ -698,25 +850,6 @@ class NoteExporter(private val context: Context) {
                     canvas.restore()
                 }
             } else {
-                fun drawRow(layout: StaticLayout, checked: Boolean) {
-                    if (y + layout.height > contentBottomLimit) return
-                    val boxTop = y + 6f
-                    val boxSize = 28f
-                    val boxRect = RectF(left, boxTop, left + boxSize, boxTop + boxSize)
-                    if (checked) {
-                        canvas.drawRoundRect(boxRect, 7f, 7f, checkFill)
-                        canvas.drawLine(left + 7f, boxTop + 14f, left + 12.5f, boxTop + 20f, checkMark)
-                        canvas.drawLine(left + 12.5f, boxTop + 20f, left + 21.5f, boxTop + 8.5f, checkMark)
-                    } else {
-                        canvas.drawRoundRect(boxRect, 7f, 7f, checkStroke)
-                    }
-                    canvas.save()
-                    canvas.translate(left + 48f, y)
-                    layout.draw(canvas)
-                    canvas.restore()
-                    y += layout.height.coerceAtLeast(36) + 20f
-                }
-
                 pendingLayouts.forEach { drawRow(it, checked = false) }
                 if (completedLayouts.isNotEmpty() && y + 48f < contentBottomLimit) {
                     y += 10f

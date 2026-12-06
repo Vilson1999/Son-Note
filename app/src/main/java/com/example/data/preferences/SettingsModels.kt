@@ -37,6 +37,7 @@ data class AppSettings(
     val gridColumns: Int = DEFAULT_GRID_COLUMNS,
     val materialDesignUiEnabled: Boolean = true,
     val materialDesignThemeEnabled: Boolean = true,
+    val waterDropUiEnabled: Boolean = true,
     val backupFolderUri: String? = null,
     val backupFolderName: String = ""
 )

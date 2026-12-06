@@ -117,9 +117,13 @@ import com.example.data.preferences.ThemeMode
 import com.example.data.preferences.ViewMode
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.ExportNoteDialog
+import com.example.ui.components.LocalWaterDropUiEnabled
 import com.example.ui.components.MaterialAppBackground
 import com.example.ui.components.ShareSaveDialogMode
 import com.example.ui.components.TagPickerDialog
+import com.example.ui.components.WaterDropIconBadge
+import com.example.ui.components.WaterDropIconButton
+import com.example.ui.components.WaterDropPillSurface
 
 private data class ShareSaveRequest(
     val notes: List<NoteWithItems>,
@@ -190,6 +194,7 @@ fun NotesListScreen(
 
     val readyState = uiState as? NotesListUiState.Ready
     val materialUiEnabled = readyState?.settings?.materialDesignUiEnabled ?: true
+    val waterDropUiEnabled = readyState?.settings?.waterDropUiEnabled ?: LocalWaterDropUiEnabled.current
     val isSelectionMode = readyState?.isSelectionMode == true
     val isCurrentlyDark = when (readyState?.settings?.themeMode) {
         ThemeMode.DARK -> true
@@ -236,15 +241,33 @@ fun NotesListScreen(
                         scrolledContainerColor = MaterialTheme.colorScheme.surfaceVariant
                     ),
                     navigationIcon = {
-                        IconButton(
-                            onClick = viewModel::clearSelection,
-                            modifier = Modifier.testTag("selection_close_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = stringResource(R.string.exit_selection_cd),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        if (waterDropUiEnabled) {
+                            WaterDropIconButton(
+                                onClick = viewModel::clearSelection,
+                                waterDropEnabled = true,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .padding(start = 4.dp)
+                                    .testTag("selection_close_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = stringResource(R.string.exit_selection_cd),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        } else {
+                            IconButton(
+                                onClick = viewModel::clearSelection,
+                                modifier = Modifier.testTag("selection_close_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = stringResource(R.string.exit_selection_cd),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     },
                     title = {
@@ -256,37 +279,81 @@ fun NotesListScreen(
                         )
                     },
                     actions = {
-                        IconButton(
-                            onClick = {
-                                viewModel.toggleSelectAll(readyState.notes.map { it.note.id })
-                            },
-                            modifier = Modifier.testTag("selection_select_all_button")
-                        ) {
-                            Icon(
-                                imageVector = if (materialUiEnabled) Icons.Filled.SelectAll else Icons.Outlined.SelectAll,
-                                contentDescription = stringResource(R.string.select_all_cd),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(
-                            onClick = shareSelectedNotes,
-                            modifier = Modifier.testTag("selection_share_button")
-                        ) {
-                            Icon(
-                                imageVector = if (materialUiEnabled) Icons.Filled.Share else Icons.Outlined.Share,
-                                contentDescription = stringResource(R.string.share_selected_cd),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(
-                            onClick = { pendingBatchDeleteCount = selectedCount },
-                            modifier = Modifier.testTag("selection_delete_button")
-                        ) {
-                            Icon(
-                                imageVector = if (materialUiEnabled) Icons.Filled.Delete else Icons.Outlined.DeleteOutline,
-                                contentDescription = stringResource(R.string.delete_selected_cd),
-                                tint = MaterialTheme.colorScheme.error
-                            )
+                        if (waterDropUiEnabled) {
+                            WaterDropIconButton(
+                                onClick = {
+                                    viewModel.toggleSelectAll(readyState.notes.map { it.note.id })
+                                },
+                                waterDropEnabled = true,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("selection_select_all_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (materialUiEnabled) Icons.Filled.SelectAll else Icons.Outlined.SelectAll,
+                                    contentDescription = stringResource(R.string.select_all_cd),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            WaterDropIconButton(
+                                onClick = shareSelectedNotes,
+                                waterDropEnabled = true,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("selection_share_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (materialUiEnabled) Icons.Filled.Share else Icons.Outlined.Share,
+                                    contentDescription = stringResource(R.string.share_selected_cd),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            WaterDropIconButton(
+                                onClick = { pendingBatchDeleteCount = selectedCount },
+                                waterDropEnabled = true,
+                                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
+                                contentColor = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.testTag("selection_delete_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (materialUiEnabled) Icons.Filled.Delete else Icons.Outlined.DeleteOutline,
+                                    contentDescription = stringResource(R.string.delete_selected_cd),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        } else {
+                            IconButton(
+                                onClick = {
+                                    viewModel.toggleSelectAll(readyState.notes.map { it.note.id })
+                                },
+                                modifier = Modifier.testTag("selection_select_all_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (materialUiEnabled) Icons.Filled.SelectAll else Icons.Outlined.SelectAll,
+                                    contentDescription = stringResource(R.string.select_all_cd),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(
+                                onClick = shareSelectedNotes,
+                                modifier = Modifier.testTag("selection_share_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (materialUiEnabled) Icons.Filled.Share else Icons.Outlined.Share,
+                                    contentDescription = stringResource(R.string.share_selected_cd),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(
+                                onClick = { pendingBatchDeleteCount = selectedCount },
+                                modifier = Modifier.testTag("selection_delete_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (materialUiEnabled) Icons.Filled.Delete else Icons.Outlined.DeleteOutline,
+                                    contentDescription = stringResource(R.string.delete_selected_cd),
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
                 )
@@ -325,24 +392,42 @@ fun NotesListScreen(
                                     )
                             )
                             if (readyState != null && readyState.totalNotesCount > 0) {
-                                Surface(
-                                    shape = RoundedCornerShape(if (materialUiEnabled) 12.dp else 10.dp),
-                                    color = if (materialUiEnabled) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant
+                                val countBg = if (materialUiEnabled) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                }
+                                val countFg = if (materialUiEnabled) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                                if (waterDropUiEnabled) {
+                                    WaterDropPillSurface(
+                                        waterDropEnabled = true,
+                                        shape = CircleShape,
+                                        containerColor = countBg,
+                                        contentColor = countFg
+                                    ) {
+                                        Text(
+                                            text = "${readyState.totalNotesCount}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = countFg,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                        )
                                     }
-                                ) {
-                                    Text(
-                                        text = "${readyState.totalNotesCount}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (materialUiEnabled) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
+                                } else {
+                                    Surface(
+                                        shape = RoundedCornerShape(if (materialUiEnabled) 12.dp else 10.dp),
+                                        color = countBg
+                                    ) {
+                                        Text(
+                                            text = "${readyState.totalNotesCount}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = countFg,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -351,6 +436,7 @@ fun NotesListScreen(
                         Box {
                             HomeActionIconButton(
                                 materialUiEnabled = materialUiEnabled,
+                                waterDropUiEnabled = waterDropUiEnabled,
                                 icon = if (materialUiEnabled) Icons.AutoMirrored.Filled.Sort else Icons.AutoMirrored.Outlined.Sort,
                                 contentDescription = "Sort notes",
                                 onClick = { sortMenuExpanded = true },
@@ -386,6 +472,7 @@ fun NotesListScreen(
                         val currentThemeMode = readyState?.settings?.themeMode ?: ThemeMode.SYSTEM
                         HomeActionIconButton(
                             materialUiEnabled = materialUiEnabled,
+                            waterDropUiEnabled = waterDropUiEnabled,
                             icon = when (currentThemeMode) {
                                 ThemeMode.SYSTEM -> if (materialUiEnabled) Icons.Filled.BrightnessAuto else Icons.Outlined.BrightnessAuto
                                 ThemeMode.LIGHT -> if (materialUiEnabled) Icons.Filled.LightMode else Icons.Outlined.LightMode
@@ -403,6 +490,7 @@ fun NotesListScreen(
                         val currentViewMode = readyState?.settings?.viewMode ?: ViewMode.LIST
                         HomeActionIconButton(
                             materialUiEnabled = materialUiEnabled,
+                            waterDropUiEnabled = waterDropUiEnabled,
                             icon = if (currentViewMode == ViewMode.LIST) {
                                 if (materialUiEnabled) Icons.Filled.GridView else Icons.Outlined.GridView
                             } else {
@@ -419,6 +507,7 @@ fun NotesListScreen(
 
                         HomeActionIconButton(
                             materialUiEnabled = materialUiEnabled,
+                            waterDropUiEnabled = waterDropUiEnabled,
                             icon = if (materialUiEnabled) Icons.Filled.Settings else Icons.Outlined.Settings,
                             contentDescription = stringResource(R.string.open_settings),
                             onClick = onOpenSettings,
@@ -434,30 +523,28 @@ fun NotesListScreen(
                 enter = slideInVertically(initialOffsetY = { it * 2 }) + fadeIn(),
                 exit = slideOutVertically(targetOffsetY = { it * 2 }) + fadeOut()
             ) {
-                Surface(
-                    shape = RoundedCornerShape(if (materialUiEnabled) 20.dp else 28.dp),
-                    color = if (materialUiEnabled) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.secondary
-                    },
-                    contentColor = if (materialUiEnabled) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSecondary
-                    },
-                    shadowElevation = 6.dp,
-                    tonalElevation = if (materialUiEnabled) 6.dp else 4.dp,
-                    modifier = Modifier
-                        .navigationBarsPadding()
-                        .padding(bottom = 8.dp)
-                        .testTag("creation_pill")
-                ) {
-                    val dividerColor = if (materialUiEnabled) {
-                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.25f)
-                    } else {
-                        MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.3f)
-                    }
+                val pillContainerColor = if (materialUiEnabled) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.secondary
+                }
+                val pillContentColor = if (materialUiEnabled) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSecondary
+                }
+                val dividerColor = if (materialUiEnabled) {
+                    MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.25f)
+                } else {
+                    MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.3f)
+                }
+                val pillShape = if (waterDropUiEnabled) {
+                    RoundedCornerShape(50)
+                } else {
+                    RoundedCornerShape(if (materialUiEnabled) 20.dp else 28.dp)
+                }
+
+                val pillButtons: @Composable () -> Unit = {
                     Row(
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -471,6 +558,7 @@ fun NotesListScreen(
                             Icon(
                                 imageVector = if (materialUiEnabled) Icons.Filled.EditNote else Icons.Outlined.EditNote,
                                 contentDescription = stringResource(R.string.new_note),
+                                tint = pillContentColor,
                                 modifier = Modifier.size(26.dp)
                             )
                         }
@@ -489,9 +577,42 @@ fun NotesListScreen(
                             Icon(
                                 imageVector = if (materialUiEnabled) Icons.Filled.CheckBox else Icons.Outlined.CheckBox,
                                 contentDescription = stringResource(R.string.new_checklist),
+                                tint = pillContentColor,
                                 modifier = Modifier.size(23.dp)
                             )
                         }
+                    }
+                }
+
+                if (waterDropUiEnabled) {
+                    WaterDropPillSurface(
+                        waterDropEnabled = true,
+                        shape = pillShape,
+                        containerColor = pillContainerColor,
+                        contentColor = pillContentColor,
+                        shadowElevation = 8.dp,
+                        borderWidth = 1.25.dp,
+                        tintAlpha = 0.88f,
+                        modifier = Modifier
+                            .navigationBarsPadding()
+                            .padding(bottom = 8.dp)
+                            .testTag("creation_pill")
+                    ) {
+                        pillButtons()
+                    }
+                } else {
+                    Surface(
+                        shape = pillShape,
+                        color = pillContainerColor,
+                        contentColor = pillContentColor,
+                        shadowElevation = 6.dp,
+                        tonalElevation = if (materialUiEnabled) 6.dp else 4.dp,
+                        modifier = Modifier
+                            .navigationBarsPadding()
+                            .padding(bottom = 8.dp)
+                            .testTag("creation_pill")
+                    ) {
+                        pillButtons()
                     }
                 }
             }
@@ -627,6 +748,7 @@ fun NotesListScreen(
                                                 count = pinnedNotes.size,
                                                 isPinnedSection = true,
                                                 materialUiEnabled = materialUiEnabled,
+                                                waterDropUiEnabled = waterDropUiEnabled,
                                                 expanded = pinnedFolderExpanded,
                                                 onToggle = { pinnedFolderExpanded = !pinnedFolderExpanded },
                                                 modifier = Modifier.testTag("pinned_section_header")
@@ -647,6 +769,7 @@ fun NotesListScreen(
                                                     count = unpinnedNotes.size,
                                                     isPinnedSection = false,
                                                     materialUiEnabled = materialUiEnabled,
+                                                    waterDropUiEnabled = waterDropUiEnabled,
                                                     expanded = notesFolderExpanded,
                                                     onToggle = { notesFolderExpanded = !notesFolderExpanded },
                                                     modifier = Modifier.padding(top = 6.dp)
@@ -698,6 +821,7 @@ fun NotesListScreen(
                                                     count = pinnedNotes.size,
                                                     isPinnedSection = true,
                                                     materialUiEnabled = materialUiEnabled,
+                                                    waterDropUiEnabled = waterDropUiEnabled,
                                                     expanded = pinnedFolderExpanded,
                                                     onToggle = { pinnedFolderExpanded = !pinnedFolderExpanded },
                                                     modifier = Modifier.testTag("pinned_section_header")
@@ -728,6 +852,7 @@ fun NotesListScreen(
                                                         count = unpinnedNotes.size,
                                                         isPinnedSection = false,
                                                         materialUiEnabled = materialUiEnabled,
+                                                        waterDropUiEnabled = waterDropUiEnabled,
                                                         expanded = notesFolderExpanded,
                                                         onToggle = { notesFolderExpanded = !notesFolderExpanded },
                                                         modifier = Modifier.padding(top = 4.dp)
@@ -842,12 +967,33 @@ fun NotesListScreen(
 @Composable
 private fun HomeActionIconButton(
     materialUiEnabled: Boolean,
+    waterDropUiEnabled: Boolean,
     icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (materialUiEnabled) {
+    if (waterDropUiEnabled) {
+        WaterDropIconButton(
+            onClick = onClick,
+            waterDropEnabled = true,
+            visualSize = 38.dp,
+            touchSize = 46.dp,
+            containerColor = if (materialUiEnabled) {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant
+            },
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            modifier = modifier
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    } else if (materialUiEnabled) {
         FilledTonalIconButton(
             onClick = onClick,
             colors = IconButtonDefaults.filledTonalIconButtonColors(
@@ -882,6 +1028,7 @@ private fun SectionLabelRow(
     count: Int,
     isPinnedSection: Boolean,
     materialUiEnabled: Boolean,
+    waterDropUiEnabled: Boolean,
     expanded: Boolean,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier
@@ -911,16 +1058,40 @@ private fun SectionLabelRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = if (isPinnedSection) Icons.Filled.FolderSpecial else Icons.Filled.Folder,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = if (isPinnedSection) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.primary
+                if (waterDropUiEnabled) {
+                    WaterDropIconBadge(
+                        waterDropEnabled = true,
+                        shape = CircleShape,
+                        containerColor = if (isPinnedSection) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHighest
+                        },
+                        contentColor = if (isPinnedSection) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isPinnedSection) Icons.Filled.FolderSpecial else Icons.Filled.Folder,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
-                )
+                } else {
+                    Icon(
+                        imageVector = if (isPinnedSection) Icons.Filled.FolderSpecial else Icons.Filled.Folder,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = if (isPinnedSection) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        }
+                    )
+                }
                 Text(
                     text = title,
                     style = MaterialTheme.typography.labelLarge,
@@ -931,24 +1102,42 @@ private fun SectionLabelRow(
                         MaterialTheme.colorScheme.onSurface
                     }
                 )
-                Surface(
-                    shape = CircleShape,
-                    color = if (isPinnedSection) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHighest
+                val badgeBg = if (isPinnedSection) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHighest
+                }
+                val badgeFg = if (isPinnedSection) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                if (waterDropUiEnabled) {
+                    WaterDropPillSurface(
+                        waterDropEnabled = true,
+                        shape = CircleShape,
+                        containerColor = badgeBg,
+                        contentColor = badgeFg
+                    ) {
+                        Text(
+                            text = "$count",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = badgeFg,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
                     }
-                ) {
-                    Text(
-                        text = "$count",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isPinnedSection) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                    )
+                } else {
+                    Surface(
+                        shape = CircleShape,
+                        color = badgeBg
+                    ) {
+                        Text(
+                            text = "$count",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = badgeFg,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 Icon(
@@ -970,15 +1159,31 @@ private fun SectionLabelRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (isPinnedSection) {
-                Icon(
-                    imageVector = Icons.Filled.PushPin,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                    tint = MaterialTheme.colorScheme.secondary
-                )
+                if (waterDropUiEnabled) {
+                    WaterDropIconBadge(
+                        waterDropEnabled = true,
+                        shape = CircleShape,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(22.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PushPin,
+                            contentDescription = null,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.PushPin,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.secondary
+                    )
+                }
             }
             Text(
-                text = "$title ($count)",
+                text = title,
                 style = MaterialTheme.typography.labelLarge,
                 color = if (isPinnedSection) {
                     MaterialTheme.colorScheme.secondary
@@ -986,6 +1191,31 @@ private fun SectionLabelRow(
                     MaterialTheme.colorScheme.onSurfaceVariant
                 }
             )
+            if (waterDropUiEnabled) {
+                WaterDropPillSurface(
+                    waterDropEnabled = true,
+                    shape = CircleShape,
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                ) {
+                    Text(
+                        text = "$count",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+            } else {
+                Text(
+                    text = "($count)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (isPinnedSection) {
+                        MaterialTheme.colorScheme.secondary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
         }
     }
 }

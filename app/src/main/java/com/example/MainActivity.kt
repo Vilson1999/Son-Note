@@ -13,6 +13,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,6 +31,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.data.backup.RestoreResult
 import com.example.data.local.NoteType
+import com.example.ui.components.LocalWaterDropUiEnabled
 import com.example.ui.editor.NoteEditorScreen
 import com.example.ui.editor.NoteEditorViewModel
 import com.example.ui.notes.NotesListScreen
@@ -149,6 +151,9 @@ class MainActivity : ComponentActivity() {
                 themeMode = settings.themeMode,
                 materialDesignThemeEnabled = settings.materialDesignThemeEnabled
             ) {
+                CompositionLocalProvider(
+                    LocalWaterDropUiEnabled provides settings.waterDropUiEnabled
+                ) {
                 NavHost(
                     navController = navController,
                     startDestination = startDestination,
@@ -255,6 +260,7 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                     }
+                }
                 }
             }
         }

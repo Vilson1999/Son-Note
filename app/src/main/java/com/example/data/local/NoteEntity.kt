@@ -16,5 +16,6 @@ data class NoteEntity(
     val textSizeSp: Int = DEFAULT_NOTE_TEXT_SIZE_SP,
     val textAlignment: NoteTextAlignment = NoteTextAlignment.LEFT,
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val contentBlocksJson: String = ""
 )

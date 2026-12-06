@@ -5,11 +5,14 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.backup.NoteBackupManager
 import com.example.data.local.ChecklistItemEntity
+import com.example.data.local.ContentBlockKind
+import com.example.data.local.DEFAULT_HEADING_TEXT_SIZE_SP
+import com.example.data.local.DEFAULT_NOTE_TEXT_SIZE_SP
+import com.example.data.local.NoteContentBlock
+import com.example.data.local.NoteContentCodec
 import com.example.data.local.NoteEntity
 import com.example.data.local.NoteTextAlignment
 import com.example.data.local.NoteType
-import com.example.data.local.DEFAULT_HEADING_TEXT_SIZE_SP
-import com.example.data.local.DEFAULT_NOTE_TEXT_SIZE_SP
 import com.example.data.local.NoteWithItems
 import com.example.data.local.TagEntity
 import com.example.data.preferences.AppSettings
@@ -32,19 +35,43 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-data class EditableChecklistItem(
-    val localKey: Long,
-    val text: String,
-    val isChecked: Boolean
-)
+sealed class EditableBlock {
+    abstract val localKey: Long
+
+    data class TextBlock(
+        override val localKey: Long,
+        val text: String,
+        val paragraphSizesSp: List<Int> = listOf(DEFAULT_NOTE_TEXT_SIZE_SP),
+        val selectionStart: Int = text.length,
+        val selectionEnd: Int = text.length
+    ) : EditableBlock() {
+        fun normalizedParagraphSizes(): List<Int> {
+            val paraCount = text.split('\n').size.coerceAtLeast(1)
+            return List(paraCount) { idx ->
+                NoteContentBlock.sanitizeSizeSp(
+                    paragraphSizesSp.getOrElse(idx) {
+                        paragraphSizesSp.lastOrNull() ?: DEFAULT_NOTE_TEXT_SIZE_SP
+                    }
+                )
+            }
+        }
+    }
+
+    data class TickBlock(
+        override val localKey: Long,
+        val text: String,
+        val isChecked: Boolean = false,
+        val textSizeSp: Int = DEFAULT_NOTE_TEXT_SIZE_SP
+    ) : EditableBlock()
+}
 
 data class NoteEditorUiState(
     val isLoading: Boolean = true,
     val noteId: Long = 0L,
     val title: String = "",
-    val body: String = "",
-    val noteType: NoteType = NoteType.TEXT,
-    val checklistItems: List<EditableChecklistItem> = emptyList(),
+    val blocks: List<EditableBlock> = emptyList(),
+    val activeBlockKey: Long? = null,
+    val focusBlockKey: Long? = null,
     val selectedTagIds: Set<Long> = emptySet(),
     val colorIndex: Int = 0,
     val isPinned: Boolean = false,
@@ -53,14 +80,42 @@ data class NoteEditorUiState(
     val textAlignment: NoteTextAlignment = NoteTextAlignment.LEFT,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
-    val isDeleted: Boolean = false,
-    val focusNewItemKey: Long? = null
+    val isDeleted: Boolean = false
 ) {
+    val isPureChecklist: Boolean
+        get() = blocks.isNotEmpty() && blocks.all { it is EditableBlock.TickBlock }
+
+    val activeBlock: EditableBlock?
+        get() = blocks.firstOrNull { it.localKey == activeBlockKey } ?: blocks.firstOrNull()
+
+    val effectiveNoteType: NoteType
+        get() = if (isPureChecklist) NoteType.CHECKLIST else NoteType.TEXT
+
     val hasContent: Boolean
         get() = title.isNotBlank() ||
             selectedTagIds.isNotEmpty() ||
-            (noteType == NoteType.TEXT && body.isNotBlank()) ||
-            (noteType == NoteType.CHECKLIST && checklistItems.any { it.text.isNotBlank() })
+            blocks.any { block ->
+                when (block) {
+                    is EditableBlock.TextBlock -> block.text.isNotBlank()
+                    is EditableBlock.TickBlock -> block.text.isNotBlank()
+                }
+            }
+
+    fun activeBodyTextSizeSp(): Int {
+        return when (val target = activeBlock) {
+            is EditableBlock.TickBlock -> NoteContentBlock.sanitizeSizeSp(target.textSizeSp)
+            is EditableBlock.TextBlock -> {
+                val paraIndices = NoteEditorViewModel.coveredParagraphIndices(
+                    text = target.text,
+                    selStart = target.selectionStart,
+                    selEnd = target.selectionEnd
+                )
+                val sizes = target.normalizedParagraphSizes()
+                sizes.getOrElse(paraIndices.first) { NoteContentBlock.sanitizeSizeSp(textSizeSp) }
+            }
+            null -> NoteContentBlock.sanitizeSizeSp(textSizeSp)
+        }
+    }
 }
 
 class NoteEditorViewModel(
@@ -74,8 +129,7 @@ class NoteEditorViewModel(
     private val _uiState = MutableStateFlow(
         NoteEditorUiState(
             isLoading = initialNoteId > 0L,
-            noteId = initialNoteId,
-            noteType = initialNoteType
+            noteId = initialNoteId
         )
     )
     val uiState: StateFlow<NoteEditorUiState> = _uiState.asStateFlow()
@@ -101,23 +155,55 @@ class NoteEditorViewModel(
     init {
         if (initialNoteId > 0L) {
             loadExistingNote(initialNoteId)
-        } else if (initialNoteType == NoteType.CHECKLIST) {
+        } else {
+            val initialBlock = if (initialNoteType == NoteType.CHECKLIST) {
+                createTickBlock()
+            } else {
+                createTextBlock()
+            }
             _uiState.update {
                 it.copy(
                     isLoading = false,
-                    checklistItems = listOf(createEmptyItem())
+                    blocks = listOf(initialBlock),
+                    activeBlockKey = initialBlock.localKey
                 )
             }
-        } else {
-            _uiState.update { it.copy(isLoading = false) }
         }
     }
 
-    private fun createEmptyItem(text: String = "", isChecked: Boolean = false): EditableChecklistItem {
-        return EditableChecklistItem(
+    private fun createTextBlock(
+        text: String = "",
+        paragraphSizesSp: List<Int> = listOf(DEFAULT_NOTE_TEXT_SIZE_SP),
+        selectionStart: Int = text.length,
+        selectionEnd: Int = text.length
+    ): EditableBlock.TextBlock {
+        val paraCount = text.split('\n').size.coerceAtLeast(1)
+        val normalizedSizes = List(paraCount) { idx ->
+            NoteContentBlock.sanitizeSizeSp(
+                paragraphSizesSp.getOrElse(idx) {
+                    paragraphSizesSp.lastOrNull() ?: DEFAULT_NOTE_TEXT_SIZE_SP
+                }
+            )
+        }
+        return EditableBlock.TextBlock(
             localKey = nextLocalKey++,
             text = text,
-            isChecked = isChecked
+            paragraphSizesSp = normalizedSizes,
+            selectionStart = selectionStart.coerceIn(0, text.length),
+            selectionEnd = selectionEnd.coerceIn(0, text.length)
+        )
+    }
+
+    private fun createTickBlock(
+        text: String = "",
+        isChecked: Boolean = false,
+        textSizeSp: Int = DEFAULT_NOTE_TEXT_SIZE_SP
+    ): EditableBlock.TickBlock {
+        return EditableBlock.TickBlock(
+            localKey = nextLocalKey++,
+            text = text,
+            isChecked = isChecked,
+            textSizeSp = NoteContentBlock.sanitizeSizeSp(textSizeSp)
         )
     }
 
@@ -125,21 +211,39 @@ class NoteEditorViewModel(
         viewModelScope.launch {
             val existing = notesRepository.getNoteWithItems(noteId)
             if (existing != null) {
-                val mappedItems = existing.sortedItems.map { entity ->
-                    createEmptyItem(text = entity.text, isChecked = entity.isChecked)
+                val resolvedContent = NoteContentCodec.resolveBlocks(existing)
+                val editableBlocks = resolvedContent.map { contentBlock ->
+                    if (contentBlock.kind == ContentBlockKind.TICK) {
+                        createTickBlock(
+                            text = contentBlock.text,
+                            isChecked = contentBlock.isChecked,
+                            textSizeSp = contentBlock.textSizeSp
+                        )
+                    } else {
+                        createTextBlock(
+                            text = contentBlock.text,
+                            paragraphSizesSp = contentBlock.normalizedParagraphSizes()
+                        )
+                    }
+                }.ifEmpty {
+                    if (existing.note.type == NoteType.CHECKLIST) {
+                        listOf(createTickBlock(textSizeSp = existing.note.textSizeSp))
+                    } else {
+                        listOf(
+                            createTextBlock(
+                                text = existing.note.body,
+                                paragraphSizesSp = listOf(existing.note.textSizeSp)
+                            )
+                        )
+                    }
                 }
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         noteId = existing.note.id,
                         title = existing.note.title,
-                        body = existing.note.body,
-                        noteType = existing.note.type,
-                        checklistItems = if (existing.note.type == NoteType.CHECKLIST && mappedItems.isEmpty()) {
-                            listOf(createEmptyItem())
-                        } else {
-                            mappedItems
-                        },
+                        blocks = editableBlocks,
+                        activeBlockKey = editableBlocks.firstOrNull()?.localKey,
                         selectedTagIds = existing.tags.map { tag -> tag.id }.toSet(),
                         colorIndex = existing.note.colorIndex,
                         isPinned = existing.note.isPinned,
@@ -159,16 +263,55 @@ class NoteEditorViewModel(
                     )
                 }
             } else {
-                _uiState.update { it.copy(isLoading = false) }
+                val fallback = if (initialNoteType == NoteType.CHECKLIST) {
+                    createTickBlock()
+                } else {
+                    createTextBlock()
+                }
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        blocks = listOf(fallback),
+                        activeBlockKey = fallback.localKey
+                    )
+                }
             }
         }
     }
 
-    fun toNoteWithItemsSnapshot(): NoteWithItems {
-        val state = _uiState.value
-        val tags = allTagsState.value.filter { it.id in state.selectedTagIds }
-        val items = if (state.noteType == NoteType.CHECKLIST) {
-            state.checklistItems
+    private fun buildPersistedRepresentation(
+        state: NoteEditorUiState,
+        updatedAtOverride: Long = state.updatedAt
+    ): Triple<NoteEntity, List<ChecklistItemEntity>, String> {
+        val contentBlocks = state.blocks.map { block ->
+            when (block) {
+                is EditableBlock.TextBlock -> NoteContentBlock(
+                    kind = ContentBlockKind.TEXT,
+                    text = block.text,
+                    textSizeSp = block.normalizedParagraphSizes().firstOrNull() ?: DEFAULT_NOTE_TEXT_SIZE_SP,
+                    paragraphSizesSp = block.normalizedParagraphSizes()
+                )
+                is EditableBlock.TickBlock -> NoteContentBlock(
+                    kind = ContentBlockKind.TICK,
+                    text = block.text,
+                    isChecked = block.isChecked,
+                    textSizeSp = NoteContentBlock.sanitizeSizeSp(block.textSizeSp)
+                )
+            }
+        }
+
+        val allTick = state.blocks.isNotEmpty() && state.blocks.all { it is EditableBlock.TickBlock }
+        val allText = state.blocks.isNotEmpty() && state.blocks.all { it is EditableBlock.TextBlock }
+        val hasCustomOrMixed = NoteContentCodec.hasMixedOrCustomFormatting(contentBlocks)
+        val firstBlockSize = when (val first = state.blocks.firstOrNull()) {
+            is EditableBlock.TextBlock -> first.normalizedParagraphSizes().firstOrNull() ?: state.textSizeSp
+            is EditableBlock.TickBlock -> first.textSizeSp
+            null -> state.textSizeSp
+        }.let(NoteContentBlock::sanitizeSizeSp)
+
+        val checklistEntities = if (allTick) {
+            state.blocks
+                .filterIsInstance<EditableBlock.TickBlock>()
                 .filter { it.text.isNotBlank() }
                 .mapIndexed { index, item ->
                     ChecklistItemEntity(
@@ -181,20 +324,43 @@ class NoteEditorViewModel(
         } else {
             emptyList()
         }
+
+        val bodyText = when {
+            allTick -> ""
+            allText -> state.blocks.filterIsInstance<EditableBlock.TextBlock>()
+                .joinToString("\n") { it.text }
+            else -> NoteContentCodec.flattenToPlainText(contentBlocks)
+        }
+
+        val contentBlocksJson = if (hasCustomOrMixed || firstBlockSize != NoteContentBlock.sanitizeSizeSp(state.textSizeSp)) {
+            NoteContentCodec.encode(contentBlocks)
+        } else {
+            ""
+        }
+
+        val entity = NoteEntity(
+            id = state.noteId,
+            title = state.title.trimEnd(),
+            body = bodyText,
+            type = if (allTick) NoteType.CHECKLIST else NoteType.TEXT,
+            colorIndex = state.colorIndex,
+            isPinned = state.isPinned,
+            headingTextSizeSp = state.headingTextSizeSp,
+            textSizeSp = firstBlockSize,
+            textAlignment = state.textAlignment,
+            contentBlocksJson = contentBlocksJson,
+            createdAt = state.createdAt,
+            updatedAt = updatedAtOverride
+        )
+        return Triple(entity, checklistEntities, contentBlocksJson)
+    }
+
+    fun toNoteWithItemsSnapshot(): NoteWithItems {
+        val state = _uiState.value
+        val tags = allTagsState.value.filter { it.id in state.selectedTagIds }
+        val (entity, items, _) = buildPersistedRepresentation(state)
         return NoteWithItems(
-            note = NoteEntity(
-                id = state.noteId,
-                title = state.title.trimEnd(),
-                body = if (state.noteType == NoteType.TEXT) state.body else "",
-                type = state.noteType,
-                colorIndex = state.colorIndex,
-                isPinned = state.isPinned,
-                headingTextSizeSp = state.headingTextSizeSp,
-                textSizeSp = state.textSizeSp,
-                textAlignment = state.textAlignment,
-                createdAt = state.createdAt,
-                updatedAt = state.updatedAt
-            ),
+            note = entity,
             items = items,
             tags = tags
         )
@@ -210,14 +376,60 @@ class NoteEditorViewModel(
         scheduleAutoSave()
     }
 
-    fun onBodyChange(newBody: String) {
-        _uiState.update {
-            it.copy(
-                body = newBody,
-                updatedAt = System.currentTimeMillis()
+    fun setActiveBlock(localKey: Long) {
+        _uiState.update { state ->
+            if (state.activeBlockKey == localKey) state else state.copy(activeBlockKey = localKey)
+        }
+    }
+
+    fun consumeFocusBlockKey() {
+        _uiState.update { it.copy(focusBlockKey = null) }
+    }
+
+    fun onTextBlockChanged(
+        localKey: Long,
+        newText: String,
+        selectionStart: Int,
+        selectionEnd: Int
+    ) {
+        var textModified = false
+        _uiState.update { state ->
+            val updatedBlocks = state.blocks.map { block ->
+                if (block is EditableBlock.TextBlock && block.localKey == localKey) {
+                    val normSelStart = selectionStart.coerceIn(0, newText.length)
+                    val normSelEnd = selectionEnd.coerceIn(0, newText.length)
+                    if (newText == block.text) {
+                        block.copy(
+                            selectionStart = normSelStart,
+                            selectionEnd = normSelEnd
+                        )
+                    } else {
+                        textModified = true
+                        val remappedSizes = remapParagraphSizes(
+                            oldText = block.text,
+                            oldSizes = block.normalizedParagraphSizes(),
+                            newText = newText
+                        )
+                        block.copy(
+                            text = newText,
+                            paragraphSizesSp = remappedSizes,
+                            selectionStart = normSelStart,
+                            selectionEnd = normSelEnd
+                        )
+                    }
+                } else {
+                    block
+                }
+            }
+            state.copy(
+                blocks = updatedBlocks,
+                activeBlockKey = localKey,
+                updatedAt = if (textModified) System.currentTimeMillis() else state.updatedAt
             )
         }
-        scheduleAutoSave()
+        if (textModified) {
+            scheduleAutoSave()
+        }
     }
 
     fun toggleTagAssignment(tagId: Long) {
@@ -264,9 +476,7 @@ class NoteEditorViewModel(
 
     fun deleteTag(tagId: Long) {
         _uiState.update { state ->
-            state.copy(
-                selectedTagIds = state.selectedTagIds - tagId
-            )
+            state.copy(selectedTagIds = state.selectedTagIds - tagId)
         }
         val job = persistScope.launch {
             withContext(NonCancellable) {
@@ -277,66 +487,88 @@ class NoteEditorViewModel(
         backupManager?.trackPendingSave(job)
     }
 
-    fun onChecklistItemTextChange(localKey: Long, newText: String) {
+    fun onTickBlockTextChange(localKey: Long, newText: String) {
         _uiState.update { state ->
             state.copy(
-                checklistItems = state.checklistItems.map { item ->
-                    if (item.localKey == localKey) item.copy(text = newText) else item
+                blocks = state.blocks.map { block ->
+                    if (block is EditableBlock.TickBlock && block.localKey == localKey) {
+                        block.copy(text = newText)
+                    } else {
+                        block
+                    }
                 },
+                activeBlockKey = localKey,
                 updatedAt = System.currentTimeMillis()
             )
         }
         scheduleAutoSave()
     }
 
-    fun onChecklistItemCheckedChange(localKey: Long, isChecked: Boolean) {
+    fun onTickBlockCheckedChange(localKey: Long, isChecked: Boolean) {
         _uiState.update { state ->
-            val updated = state.checklistItems.map { item ->
-                if (item.localKey == localKey) item.copy(isChecked = isChecked) else item
-            }
-            val uncompleted = updated.filterNot { it.isChecked }
-            val completed = updated.filter { it.isChecked }
-            state.copy(
-                checklistItems = uncompleted + completed,
-                updatedAt = System.currentTimeMillis()
-            )
-        }
-        scheduleAutoSave()
-    }
-
-    fun addChecklistItem(afterLocalKey: Long? = null) {
-        val newItem = createEmptyItem()
-        _uiState.update { state ->
-            val currentList = state.checklistItems.toMutableList()
-            val insertIndex = if (afterLocalKey != null) {
-                val idx = currentList.indexOfFirst { it.localKey == afterLocalKey }
-                if (idx >= 0) idx + 1 else currentList.indexOfFirst { it.isChecked }.let {
-                    if (it >= 0) it else currentList.size
+            val updated = state.blocks.map { block ->
+                if (block is EditableBlock.TickBlock && block.localKey == localKey) {
+                    block.copy(isChecked = isChecked)
+                } else {
+                    block
                 }
+            }
+            val finalBlocks = if (updated.all { it is EditableBlock.TickBlock }) {
+                val ticks = updated.filterIsInstance<EditableBlock.TickBlock>()
+                ticks.filterNot { it.isChecked } + ticks.filter { it.isChecked }
             } else {
-                currentList.indexOfFirst { it.isChecked }.let {
-                    if (it >= 0) it else currentList.size
-                }
+                // Keep exact document position in mixed TEXT + TICK notes
+                updated
             }
-            currentList.add(insertIndex, newItem)
             state.copy(
-                checklistItems = currentList,
-                focusNewItemKey = newItem.localKey,
+                blocks = finalBlocks,
                 updatedAt = System.currentTimeMillis()
             )
         }
         scheduleAutoSave()
     }
 
-    fun consumeFocusNewItemKey() {
-        _uiState.update { it.copy(focusNewItemKey = null) }
+    fun addTickBlock(afterLocalKey: Long? = null) {
+        val newTick = createTickBlock()
+        _uiState.update { state ->
+            val mutable = state.blocks.toMutableList()
+            val insertIndex = if (afterLocalKey != null) {
+                val idx = mutable.indexOfFirst { it.localKey == afterLocalKey }
+                if (idx >= 0) idx + 1 else mutable.size
+            } else if (state.isPureChecklist) {
+                val firstChecked = mutable.indexOfFirst {
+                    it is EditableBlock.TickBlock && it.isChecked
+                }
+                if (firstChecked >= 0) firstChecked else mutable.size
+            } else {
+                mutable.size
+            }
+            mutable.add(insertIndex, newTick)
+            state.copy(
+                blocks = mutable,
+                activeBlockKey = newTick.localKey,
+                focusBlockKey = newTick.localKey,
+                updatedAt = System.currentTimeMillis()
+            )
+        }
+        scheduleAutoSave()
     }
 
-    fun removeChecklistItem(localKey: Long) {
+    fun removeTickBlock(localKey: Long) {
         _uiState.update { state ->
-            val filtered = state.checklistItems.filterNot { it.localKey == localKey }
+            val filtered = state.blocks.filterNot { it.localKey == localKey }
+            val resultBlocks = when {
+                filtered.isEmpty() -> listOf(createTickBlock())
+                else -> mergeAdjacentTextBlocks(filtered)
+            }
+            val nextActive = if (state.activeBlockKey == localKey) {
+                resultBlocks.firstOrNull()?.localKey
+            } else {
+                state.activeBlockKey
+            }
             state.copy(
-                checklistItems = if (filtered.isEmpty()) listOf(createEmptyItem()) else filtered,
+                blocks = resultBlocks,
+                activeBlockKey = nextActive,
                 updatedAt = System.currentTimeMillis()
             )
         }
@@ -345,44 +577,248 @@ class NoteEditorViewModel(
 
     fun clearCompletedChecklistItems() {
         _uiState.update { state ->
-            val remaining = state.checklistItems.filterNot { it.isChecked }
+            val remaining = state.blocks.filterNot {
+                it is EditableBlock.TickBlock && it.isChecked
+            }
+            val finalBlocks = if (remaining.isEmpty()) listOf(createTickBlock()) else mergeAdjacentTextBlocks(remaining)
             state.copy(
-                checklistItems = if (remaining.isEmpty()) listOf(createEmptyItem()) else remaining,
+                blocks = finalBlocks,
+                activeBlockKey = finalBlocks.firstOrNull()?.localKey,
                 updatedAt = System.currentTimeMillis()
             )
         }
         scheduleAutoSave()
     }
 
-    fun toggleNoteType() {
+    fun convertAll() {
         _uiState.update { state ->
-            if (state.noteType == NoteType.TEXT) {
-                val lines = state.body
-                    .lines()
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                val items = if (lines.isEmpty()) {
-                    listOf(createEmptyItem())
-                } else {
-                    lines.map { createEmptyItem(text = it, isChecked = false) }
+            val currentBlocks = state.blocks
+            val active = state.activeBlock
+            val convertToPlainText = currentBlocks.isNotEmpty() &&
+                (currentBlocks.all { it is EditableBlock.TickBlock } || active is EditableBlock.TickBlock)
+
+            val newBlocks: List<EditableBlock>
+            val newActiveKey: Long
+            if (convertToPlainText) {
+                val lineEntries = mutableListOf<Pair<String, Int>>()
+                currentBlocks.forEach { block ->
+                    when (block) {
+                        is EditableBlock.TextBlock -> {
+                            val lines = block.text.split('\n')
+                            val sizes = block.normalizedParagraphSizes()
+                            lines.forEachIndexed { idx, line ->
+                                if (line.isNotEmpty()) {
+                                    lineEntries.add(line to sizes.getOrElse(idx) { DEFAULT_NOTE_TEXT_SIZE_SP })
+                                }
+                            }
+                        }
+                        is EditableBlock.TickBlock -> {
+                            if (block.text.isNotBlank()) {
+                                lineEntries.add(
+                                    block.text.trim() to NoteContentBlock.sanitizeSizeSp(block.textSizeSp)
+                                )
+                            }
+                        }
+                    }
                 }
-                state.copy(
-                    noteType = NoteType.CHECKLIST,
-                    checklistItems = items,
-                    updatedAt = System.currentTimeMillis()
-                )
+                val textBlock = if (lineEntries.isEmpty()) {
+                    createTextBlock()
+                } else {
+                    createTextBlock(
+                        text = lineEntries.joinToString("\n") { it.first },
+                        paragraphSizesSp = lineEntries.map { it.second }
+                    )
+                }
+                newBlocks = listOf(textBlock)
+                newActiveKey = textBlock.localKey
             } else {
-                val joinedBody = state.checklistItems
-                    .filter { it.text.isNotBlank() }
-                    .joinToString("\n") { it.text.trim() }
-                state.copy(
-                    noteType = NoteType.TEXT,
-                    body = joinedBody,
-                    updatedAt = System.currentTimeMillis()
-                )
+                val tickList = mutableListOf<EditableBlock.TickBlock>()
+                currentBlocks.forEach { block ->
+                    when (block) {
+                        is EditableBlock.TickBlock -> {
+                            if (block.text.isNotBlank()) {
+                                tickList.add(block)
+                            }
+                        }
+                        is EditableBlock.TextBlock -> {
+                            val lines = block.text.split('\n')
+                            val sizes = block.normalizedParagraphSizes()
+                            lines.forEachIndexed { idx, line ->
+                                val trimmed = line.trim()
+                                if (trimmed.isNotEmpty()) {
+                                    tickList.add(
+                                        createTickBlock(
+                                            text = trimmed,
+                                            isChecked = false,
+                                            textSizeSp = sizes.getOrElse(idx) { DEFAULT_NOTE_TEXT_SIZE_SP }
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                val finalTicks = if (tickList.isEmpty()) listOf(createTickBlock()) else tickList
+                newBlocks = finalTicks
+                newActiveKey = finalTicks.first().localKey
             }
+
+            state.copy(
+                blocks = newBlocks,
+                activeBlockKey = newActiveKey,
+                focusBlockKey = newActiveKey,
+                updatedAt = System.currentTimeMillis()
+            )
         }
         scheduleAutoSave()
+    }
+
+    fun convertSelected() {
+        _uiState.update { state ->
+            val currentBlocks = state.blocks
+            if (currentBlocks.isEmpty()) return@update state
+            val targetIdx = currentBlocks.indexOfFirst { it.localKey == state.activeBlockKey }
+                .let { if (it >= 0) it else 0 }
+            val target = currentBlocks[targetIdx]
+
+            val updatedBlocks = mutableListOf<EditableBlock>()
+            var nextActiveKey: Long? = null
+            var nextFocusKey: Long? = null
+
+            when (target) {
+                is EditableBlock.TextBlock -> {
+                    val lines = target.text.split('\n')
+                    val sizes = target.normalizedParagraphSizes()
+                    val covered = coveredParagraphIndices(
+                        text = target.text,
+                        selStart = target.selectionStart,
+                        selEnd = target.selectionEnd
+                    )
+                    val pStart = covered.first.coerceIn(0, lines.lastIndex)
+                    val pEnd = covered.last.coerceIn(pStart, lines.lastIndex)
+
+                    for (i in 0 until targetIdx) {
+                        updatedBlocks.add(currentBlocks[i])
+                    }
+                    if (pStart > 0) {
+                        val beforeLines = lines.subList(0, pStart)
+                        val beforeSizes = sizes.subList(0, pStart)
+                        updatedBlocks.add(
+                            createTextBlock(
+                                text = beforeLines.joinToString("\n"),
+                                paragraphSizesSp = beforeSizes
+                            )
+                        )
+                    }
+                    for (p in pStart..pEnd) {
+                        val tick = createTickBlock(
+                            text = lines[p].trim(),
+                            isChecked = false,
+                            textSizeSp = sizes.getOrElse(p) { DEFAULT_NOTE_TEXT_SIZE_SP }
+                        )
+                        if (nextActiveKey == null) {
+                            nextActiveKey = tick.localKey
+                            nextFocusKey = tick.localKey
+                        }
+                        updatedBlocks.add(tick)
+                    }
+                    if (pEnd + 1 < lines.size) {
+                        val afterLines = lines.subList(pEnd + 1, lines.size)
+                        val afterSizes = sizes.subList(pEnd + 1, sizes.size)
+                        updatedBlocks.add(
+                            createTextBlock(
+                                text = afterLines.joinToString("\n"),
+                                paragraphSizesSp = afterSizes
+                            )
+                        )
+                    }
+                    for (i in (targetIdx + 1) until currentBlocks.size) {
+                        updatedBlocks.add(currentBlocks[i])
+                    }
+                }
+                is EditableBlock.TickBlock -> {
+                    val convertedText = createTextBlock(
+                        text = target.text.trim(),
+                        paragraphSizesSp = listOf(NoteContentBlock.sanitizeSizeSp(target.textSizeSp))
+                    )
+                    val rawList = currentBlocks.toMutableList()
+                    rawList[targetIdx] = convertedText
+
+                    // Merge adjacent TextBlocks while keeping track of where convertedText landed
+                    val mergedResult = mergeAdjacentTextBlocksWithCursorTarget(
+                        blocks = rawList,
+                        targetTextBlockKey = convertedText.localKey
+                    )
+                    updatedBlocks.addAll(mergedResult.first)
+                    nextActiveKey = mergedResult.second
+                    nextFocusKey = mergedResult.second
+                }
+            }
+
+            val finalBlocks = if (updatedBlocks.isEmpty()) listOf(createTextBlock()) else updatedBlocks
+            state.copy(
+                blocks = finalBlocks,
+                activeBlockKey = nextActiveKey ?: finalBlocks.first().localKey,
+                focusBlockKey = nextFocusKey,
+                updatedAt = System.currentTimeMillis()
+            )
+        }
+        scheduleAutoSave()
+    }
+
+    private fun mergeAdjacentTextBlocks(blocks: List<EditableBlock>): List<EditableBlock> {
+        if (blocks.isEmpty()) return emptyList()
+        val result = mutableListOf<EditableBlock>()
+        for (block in blocks) {
+            val prev = result.lastOrNull()
+            if (block is EditableBlock.TextBlock && prev is EditableBlock.TextBlock) {
+                val combinedText = "${prev.text}\n${block.text}"
+                val combinedSizes = prev.normalizedParagraphSizes() + block.normalizedParagraphSizes()
+                result[result.lastIndex] = prev.copy(
+                    text = combinedText,
+                    paragraphSizesSp = combinedSizes,
+                    selectionStart = combinedText.length,
+                    selectionEnd = combinedText.length
+                )
+            } else {
+                result.add(block)
+            }
+        }
+        return result
+    }
+
+    private fun mergeAdjacentTextBlocksWithCursorTarget(
+        blocks: List<EditableBlock>,
+        targetTextBlockKey: Long
+    ): Pair<List<EditableBlock>, Long> {
+        val result = mutableListOf<EditableBlock>()
+        var landedKey = targetTextBlockKey
+        for (block in blocks) {
+            val prev = result.lastOrNull()
+            if (block is EditableBlock.TextBlock && prev is EditableBlock.TextBlock) {
+                val combinedText = "${prev.text}\n${block.text}"
+                val combinedSizes = prev.normalizedParagraphSizes() + block.normalizedParagraphSizes()
+                val isTargetInPrev = prev.localKey == landedKey
+                val isTargetThis = block.localKey == targetTextBlockKey
+                val cursorOffset = when {
+                    isTargetThis -> prev.text.length + 1 + block.text.length
+                    isTargetInPrev -> prev.selectionEnd.coerceIn(0, combinedText.length)
+                    else -> combinedText.length
+                }
+                if (isTargetThis) {
+                    landedKey = prev.localKey
+                }
+                result[result.lastIndex] = prev.copy(
+                    text = combinedText,
+                    paragraphSizesSp = combinedSizes,
+                    selectionStart = cursorOffset,
+                    selectionEnd = cursorOffset
+                )
+            } else {
+                result.add(block)
+            }
+        }
+        return result to landedKey
     }
 
     fun togglePin() {
@@ -405,10 +841,42 @@ class NoteEditorViewModel(
         scheduleAutoSave()
     }
 
-    fun setTextSizeSp(sizeSp: Int) {
-        _uiState.update {
-            it.copy(
-                textSizeSp = sizeSp,
+    fun setBodyTextSizeSp(sizeSp: Int) {
+        val safeSize = NoteContentBlock.sanitizeSizeSp(sizeSp)
+        _uiState.update { state ->
+            val targetKey = state.activeBlockKey ?: state.blocks.firstOrNull()?.localKey
+            val updatedBlocks = state.blocks.map { block ->
+                if (block.localKey != targetKey) {
+                    block
+                } else {
+                    when (block) {
+                        is EditableBlock.TickBlock -> block.copy(textSizeSp = safeSize)
+                        is EditableBlock.TextBlock -> {
+                            val currentSizes = block.normalizedParagraphSizes().toMutableList()
+                            val covered = coveredParagraphIndices(
+                                text = block.text,
+                                selStart = block.selectionStart,
+                                selEnd = block.selectionEnd
+                            )
+                            for (p in covered) {
+                                if (p in currentSizes.indices) {
+                                    currentSizes[p] = safeSize
+                                }
+                            }
+                            block.copy(paragraphSizesSp = currentSizes)
+                        }
+                    }
+                }
+            }
+            state.copy(
+                blocks = updatedBlocks,
+                textSizeSp = if (updatedBlocks.size == 1 && updatedBlocks.first() is EditableBlock.TextBlock &&
+                    (updatedBlocks.first() as EditableBlock.TextBlock).normalizedParagraphSizes().distinct().size == 1
+                ) {
+                    safeSize
+                } else {
+                    state.textSizeSp
+                },
                 updatedAt = System.currentTimeMillis()
             )
         }
@@ -470,33 +938,7 @@ class NoteEditorViewModel(
                 }
 
                 val now = System.currentTimeMillis()
-                val entity = NoteEntity(
-                    id = state.noteId,
-                    title = state.title.trimEnd(),
-                    body = if (state.noteType == NoteType.TEXT) state.body else "",
-                    type = state.noteType,
-                    colorIndex = state.colorIndex,
-                    isPinned = state.isPinned,
-                    headingTextSizeSp = state.headingTextSizeSp,
-                    textSizeSp = state.textSizeSp,
-                    textAlignment = state.textAlignment,
-                    createdAt = state.createdAt,
-                    updatedAt = now
-                )
-                val itemEntities = if (state.noteType == NoteType.CHECKLIST) {
-                    state.checklistItems
-                        .filter { it.text.isNotBlank() }
-                        .mapIndexed { index, item ->
-                            ChecklistItemEntity(
-                                noteId = state.noteId,
-                                text = item.text.trim(),
-                                isChecked = item.isChecked,
-                                sortOrder = index
-                            )
-                        }
-                } else {
-                    emptyList()
-                }
+                val (entity, itemEntities, _) = buildPersistedRepresentation(state, updatedAtOverride = now)
 
                 val savedId = notesRepository.saveNote(
                     note = entity,
@@ -552,6 +994,111 @@ class NoteEditorViewModel(
                 settingsRepository = settingsRepository,
                 backupManager = backupManager
             ) as T
+        }
+    }
+
+    companion object {
+        internal fun paragraphRangesFor(text: String): List<IntRange> {
+            val result = mutableListOf<IntRange>()
+            var lineStart = 0
+            for (i in text.indices) {
+                if (text[i] == '\n') {
+                    result.add(lineStart..i)
+                    lineStart = i + 1
+                }
+            }
+            result.add(lineStart..text.length)
+            return result
+        }
+
+        internal fun coveredParagraphIndices(
+            text: String,
+            selStart: Int,
+            selEnd: Int
+        ): IntRange {
+            val ranges = paragraphRangesFor(text)
+            if (ranges.isEmpty()) return 0..0
+            val normStart = minOf(selStart, selEnd).coerceIn(0, text.length)
+            val normEnd = maxOf(selStart, selEnd).coerceIn(0, text.length)
+            if (normStart == normEnd) {
+                val idx = ranges.indexOfFirst { normStart in it }.let { if (it >= 0) it else 0 }
+                return idx..idx
+            }
+            val matched = ranges.indices.filter { idx ->
+                val range = ranges[idx]
+                (range.first in normStart until normEnd) ||
+                    (range.last > normStart && range.first < normEnd)
+            }
+            if (matched.isEmpty()) {
+                val idx = ranges.indexOfFirst { normStart in it }.let { if (it >= 0) it else 0 }
+                return idx..idx
+            }
+            return matched.first()..matched.last()
+        }
+
+        internal fun remapParagraphSizes(
+            oldText: String,
+            oldSizes: List<Int>,
+            newText: String
+        ): List<Int> {
+            val oldLines = oldText.split('\n')
+            val newLines = newText.split('\n')
+            val normOld = List(oldLines.size) { idx ->
+                NoteContentBlock.sanitizeSizeSp(oldSizes.getOrElse(idx) { DEFAULT_NOTE_TEXT_SIZE_SP })
+            }
+            if (oldLines.size == newLines.size) return normOld
+
+            var lead = 0
+            val minSize = minOf(oldLines.size, newLines.size)
+            while (lead < minSize && oldLines[lead] == newLines[lead]) {
+                lead++
+            }
+            var trail = 0
+            while (
+                lead + trail < minSize &&
+                oldLines[oldLines.size - 1 - trail] == newLines[newLines.size - 1 - trail]
+            ) {
+                trail++
+            }
+
+            val result = MutableList(newLines.size) { DEFAULT_NOTE_TEXT_SIZE_SP }
+            for (i in 0 until lead) {
+                result[i] = normOld[i]
+            }
+            for (t in 0 until trail) {
+                result[newLines.size - 1 - t] = normOld[oldLines.size - 1 - t]
+            }
+
+            val oldMidStart = lead
+            val oldMidEnd = oldLines.size - trail
+            val newMidStart = lead
+            val newMidEnd = newLines.size - trail
+
+            val midAnchorSize = if (oldMidStart < oldMidEnd) {
+                normOld[oldMidStart]
+            } else {
+                DEFAULT_NOTE_TEXT_SIZE_SP
+            }
+            val oldMidJoined = if (oldMidStart < oldMidEnd) {
+                oldLines.subList(oldMidStart, oldMidEnd).joinToString("")
+            } else {
+                ""
+            }
+
+            for (i in newMidStart until newMidEnd) {
+                val lineText = newLines[i]
+                result[i] = when {
+                    newMidEnd - newMidStart <= oldMidEnd - oldMidStart -> {
+                        val oldIdx = (oldMidStart + (i - newMidStart)).coerceAtMost(normOld.lastIndex)
+                        normOld[oldIdx]
+                    }
+                    lineText.isEmpty() && oldMidJoined.isNotEmpty() -> DEFAULT_NOTE_TEXT_SIZE_SP
+                    oldMidStart < oldMidEnd && (i - newMidStart) == 0 -> normOld[oldMidStart]
+                    lineText.isNotEmpty() && oldMidStart < oldMidEnd -> midAnchorSize
+                    else -> DEFAULT_NOTE_TEXT_SIZE_SP
+                }
+            }
+            return result
         }
     }
 }

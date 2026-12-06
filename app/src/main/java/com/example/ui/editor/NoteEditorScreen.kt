@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,13 +26,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
@@ -77,6 +77,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -88,6 +89,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -96,9 +98,18 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.ParagraphStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -122,6 +133,9 @@ import com.example.ui.components.ExportNoteDialog
 import com.example.ui.components.MaterialAppBackground
 import com.example.ui.components.ShareSaveDialogMode
 import com.example.ui.components.TagPickerDialog
+import com.example.ui.components.WaterDropIconButton
+import com.example.ui.components.WaterDropPillSurface
+import com.example.ui.components.waterDropGlass
 import com.example.ui.theme.NewsreaderFontFamily
 import com.example.ui.theme.TagColor
 import kotlinx.coroutines.launch
@@ -156,6 +170,7 @@ fun NoteEditorScreen(
     var overflowExpanded by remember { mutableStateOf(false) }
     var textSizeMenuExpanded by remember { mutableStateOf(false) }
     var textAlignMenuExpanded by remember { mutableStateOf(false) }
+    var convertMenuExpanded by remember { mutableStateOf(false) }
     var activeTextTarget by remember { mutableStateOf(EditorTextTarget.BODY) }
 
     val systemDark = isSystemInDarkTheme()
@@ -169,6 +184,7 @@ fun NoteEditorScreen(
     }
 
     val materialUiEnabled = settings.materialDesignUiEnabled
+    val waterDropUiEnabled = settings.waterDropUiEnabled
 
     // Always persist changes when closing the note or exiting the app
     DisposableEffect(lifecycleOwner) {
@@ -208,7 +224,26 @@ fun NoteEditorScreen(
                         }
                     ),
                     navigationIcon = {
-                        if (materialUiEnabled) {
+                        if (waterDropUiEnabled) {
+                            WaterDropIconButton(
+                                onClick = handleBack,
+                                waterDropEnabled = true,
+                                containerColor = if (materialUiEnabled) {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier
+                                    .padding(start = 6.dp)
+                                    .testTag("editor_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = stringResource(R.string.back_cd)
+                                )
+                            }
+                        } else if (materialUiEnabled) {
                             FilledTonalIconButton(
                                 onClick = handleBack,
                                 colors = IconButtonDefaults.filledTonalIconButtonColors(
@@ -272,12 +307,7 @@ fun NoteEditorScreen(
                             else -> primaryTag.name
                         }
 
-                        Surface(
-                            shape = CircleShape,
-                            color = pillBg,
-                            border = pillBorder,
-                            modifier = Modifier.widthIn(max = 92.dp)
-                        ) {
+                        val pillRowContent: @Composable () -> Unit = {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -311,9 +341,36 @@ fun NoteEditorScreen(
                                 )
                             }
                         }
+
+                        if (waterDropUiEnabled) {
+                            WaterDropPillSurface(
+                                waterDropEnabled = true,
+                                shape = CircleShape,
+                                containerColor = pillBg,
+                                contentColor = pillFg,
+                                borderWidth = 1.dp,
+                                tintAlpha = if (tagPalette != null) {
+                                    if (isDark) 0.72f else 0.88f
+                                } else {
+                                    if (isDark) 0.45f else 0.80f
+                                },
+                                modifier = Modifier.widthIn(max = 92.dp)
+                            ) {
+                                pillRowContent()
+                            }
+                        } else {
+                            Surface(
+                                shape = CircleShape,
+                                color = pillBg,
+                                border = pillBorder,
+                                modifier = Modifier.widthIn(max = 92.dp)
+                            ) {
+                                pillRowContent()
+                            }
+                        }
                     }
 
-                    // Text size selector for heading (default 22) or note/tick text (default 18)
+                    // Text size selector for heading (default 22) or active paragraph / tick row (default 18)
                     Box {
                         val currentSelectedSize = if (activeTextTarget == EditorTextTarget.HEADING) {
                             if (uiState.headingTextSizeSp > 0) {
@@ -322,27 +379,45 @@ fun NoteEditorScreen(
                                 DEFAULT_HEADING_TEXT_SIZE_SP
                             }
                         } else {
-                            if (uiState.textSizeSp > 0) {
-                                uiState.textSizeSp
-                            } else {
-                                DEFAULT_NOTE_TEXT_SIZE_SP
-                            }
+                            uiState.activeBodyTextSizeSp()
                         }
                         val targetLabel = when {
                             activeTextTarget == EditorTextTarget.HEADING -> "Heading"
-                            uiState.noteType == NoteType.CHECKLIST -> "Tick text"
+                            uiState.activeBlock is EditableBlock.TickBlock -> "Tick text"
                             else -> "Note text"
                         }
 
-                        IconButton(
-                            onClick = { textSizeMenuExpanded = true },
-                            modifier = Modifier.testTag("editor_text_size_button")
-                        ) {
-                            Icon(
-                                imageVector = if (materialUiEnabled) Icons.Filled.FormatSize else Icons.Outlined.FormatSize,
-                                contentDescription = "$targetLabel size",
-                                tint = MaterialTheme.colorScheme.onBackground
-                            )
+                        if (waterDropUiEnabled) {
+                            WaterDropIconButton(
+                                onClick = { textSizeMenuExpanded = true },
+                                waterDropEnabled = true,
+                                visualSize = 36.dp,
+                                touchSize = 44.dp,
+                                containerColor = if (materialUiEnabled) {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.testTag("editor_text_size_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (materialUiEnabled) Icons.Filled.FormatSize else Icons.Outlined.FormatSize,
+                                    contentDescription = "$targetLabel size",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        } else {
+                            IconButton(
+                                onClick = { textSizeMenuExpanded = true },
+                                modifier = Modifier.testTag("editor_text_size_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (materialUiEnabled) Icons.Filled.FormatSize else Icons.Outlined.FormatSize,
+                                    contentDescription = "$targetLabel size",
+                                    tint = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
                         }
 
                         DropdownMenu(
@@ -381,7 +456,7 @@ fun NoteEditorScreen(
                                         if (activeTextTarget == EditorTextTarget.HEADING) {
                                             viewModel.setHeadingTextSizeSp(size)
                                         } else {
-                                            viewModel.setTextSizeSp(size)
+                                            viewModel.setBodyTextSizeSp(size)
                                         }
                                     },
                                     modifier = Modifier.testTag("editor_text_size_$size")
@@ -392,19 +467,42 @@ fun NoteEditorScreen(
 
                     // Text alignment selector (Left, Center, Right)
                     Box {
-                        IconButton(
-                            onClick = { textAlignMenuExpanded = true },
-                            modifier = Modifier.testTag("editor_text_align_button")
-                        ) {
-                            Icon(
-                                imageVector = when (uiState.textAlignment) {
-                                    NoteTextAlignment.LEFT -> if (materialUiEnabled) Icons.AutoMirrored.Filled.FormatAlignLeft else Icons.AutoMirrored.Outlined.FormatAlignLeft
-                                    NoteTextAlignment.CENTER -> if (materialUiEnabled) Icons.Filled.FormatAlignCenter else Icons.Outlined.FormatAlignCenter
-                                    NoteTextAlignment.RIGHT -> if (materialUiEnabled) Icons.AutoMirrored.Filled.FormatAlignRight else Icons.AutoMirrored.Outlined.FormatAlignRight
+                        val alignIcon = when (uiState.textAlignment) {
+                            NoteTextAlignment.LEFT -> if (materialUiEnabled) Icons.AutoMirrored.Filled.FormatAlignLeft else Icons.AutoMirrored.Outlined.FormatAlignLeft
+                            NoteTextAlignment.CENTER -> if (materialUiEnabled) Icons.Filled.FormatAlignCenter else Icons.Outlined.FormatAlignCenter
+                            NoteTextAlignment.RIGHT -> if (materialUiEnabled) Icons.AutoMirrored.Filled.FormatAlignRight else Icons.AutoMirrored.Outlined.FormatAlignRight
+                        }
+                        if (waterDropUiEnabled) {
+                            WaterDropIconButton(
+                                onClick = { textAlignMenuExpanded = true },
+                                waterDropEnabled = true,
+                                visualSize = 36.dp,
+                                touchSize = 44.dp,
+                                containerColor = if (materialUiEnabled) {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
                                 },
-                                contentDescription = "Text position (${uiState.textAlignment.label})",
-                                tint = MaterialTheme.colorScheme.onBackground
-                            )
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.testTag("editor_text_align_button")
+                            ) {
+                                Icon(
+                                    imageVector = alignIcon,
+                                    contentDescription = "Text position (${uiState.textAlignment.label})",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        } else {
+                            IconButton(
+                                onClick = { textAlignMenuExpanded = true },
+                                modifier = Modifier.testTag("editor_text_align_button")
+                            ) {
+                                Icon(
+                                    imageVector = alignIcon,
+                                    contentDescription = "Text position (${uiState.textAlignment.label})",
+                                    tint = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
                         }
 
                         DropdownMenu(
@@ -450,37 +548,126 @@ fun NoteEditorScreen(
                         }
                     }
 
-                    // Convert between Normal Note and Tick List Note
-                    IconButton(
-                        onClick = { viewModel.toggleNoteType() },
-                        modifier = Modifier.testTag("editor_type_toggle")
-                    ) {
-                        Icon(
-                            imageVector = if (uiState.noteType == NoteType.TEXT) {
-                                if (materialUiEnabled) Icons.Filled.CheckBox else Icons.Outlined.CheckBox
-                            } else {
-                                if (materialUiEnabled) Icons.Filled.Description else Icons.Outlined.Description
-                            },
-                            contentDescription = if (uiState.noteType == NoteType.TEXT) {
-                                "Convert to tick list"
-                            } else {
-                                "Convert to normal note"
-                            },
-                            tint = MaterialTheme.colorScheme.onBackground
-                        )
+                    // Convert between Normal Note and Tick List Note (All / Selected dropdown)
+                    Box {
+                        val activeIsTick = uiState.activeBlock is EditableBlock.TickBlock
+                        val convertAllToNotes = uiState.isPureChecklist || activeIsTick
+                        val typeToggleIcon = if (convertAllToNotes) {
+                            if (materialUiEnabled) Icons.Filled.Description else Icons.Outlined.Description
+                        } else {
+                            if (materialUiEnabled) Icons.Filled.CheckBox else Icons.Outlined.CheckBox
+                        }
+                        val selectedRowTargetIcon = if (activeIsTick) {
+                            if (materialUiEnabled) Icons.Filled.Description else Icons.Outlined.Description
+                        } else {
+                            if (materialUiEnabled) Icons.Filled.CheckBox else Icons.Outlined.CheckBox
+                        }
+                        val typeToggleCd = if (convertAllToNotes) {
+                            "Convert to normal note"
+                        } else {
+                            "Convert to tick list"
+                        }
+                        if (waterDropUiEnabled) {
+                            WaterDropIconButton(
+                                onClick = { convertMenuExpanded = true },
+                                waterDropEnabled = true,
+                                visualSize = 36.dp,
+                                touchSize = 44.dp,
+                                containerColor = if (materialUiEnabled) {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.testTag("editor_type_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = typeToggleIcon,
+                                    contentDescription = typeToggleCd,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        } else {
+                            IconButton(
+                                onClick = { convertMenuExpanded = true },
+                                modifier = Modifier.testTag("editor_type_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = typeToggleIcon,
+                                    contentDescription = typeToggleCd,
+                                    tint = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = convertMenuExpanded,
+                            onDismissRequest = { convertMenuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("All") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = typeToggleIcon,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    convertMenuExpanded = false
+                                    viewModel.convertAll()
+                                },
+                                modifier = Modifier.testTag("editor_convert_all")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Selected") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = selectedRowTargetIcon,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    convertMenuExpanded = false
+                                    viewModel.convertSelected()
+                                },
+                                modifier = Modifier.testTag("editor_convert_selected")
+                            )
+                        }
                     }
 
                     // 3-dot overflow menu: Save, Share, Print, Delete
                     Box {
-                        IconButton(
-                            onClick = { overflowExpanded = true },
-                            modifier = Modifier.testTag("editor_more_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.MoreVert,
-                                contentDescription = "More options",
-                                tint = MaterialTheme.colorScheme.onBackground
-                            )
+                        if (waterDropUiEnabled) {
+                            WaterDropIconButton(
+                                onClick = { overflowExpanded = true },
+                                waterDropEnabled = true,
+                                visualSize = 36.dp,
+                                touchSize = 44.dp,
+                                containerColor = if (materialUiEnabled) {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.testTag("editor_more_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.MoreVert,
+                                    contentDescription = "More options",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        } else {
+                            IconButton(
+                                onClick = { overflowExpanded = true },
+                                modifier = Modifier.testTag("editor_more_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.MoreVert,
+                                    contentDescription = "More options",
+                                    tint = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
                         }
 
                         DropdownMenu(
@@ -573,33 +760,76 @@ fun NoteEditorScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    coroutineScope.launch {
-                        viewModel.saveAndAwait()
-                        onNavigateBack()
-                    }
-                },
-                containerColor = if (materialUiEnabled) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.secondary
-                },
-                contentColor = if (materialUiEnabled) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSecondary
-                },
-                shape = if (materialUiEnabled) RoundedCornerShape(16.dp) else CircleShape,
-                modifier = Modifier
-                    .imePadding()
-                    .navigationBarsPadding()
-                    .testTag("editor_save_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Check,
-                    contentDescription = stringResource(R.string.save_note_cd)
-                )
+            val fabContainerColor = if (materialUiEnabled) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.secondary
+            }
+            val fabContentColor = if (materialUiEnabled) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSecondary
+            }
+            val saveAction: () -> Unit = {
+                coroutineScope.launch {
+                    viewModel.saveAndAwait()
+                    onNavigateBack()
+                }
+            }
+
+            if (waterDropUiEnabled) {
+                val interactionSource = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .imePadding()
+                        .navigationBarsPadding()
+                        .defaultMinSize(minWidth = 56.dp, minHeight = 56.dp)
+                        .shadow(
+                            elevation = 8.dp,
+                            shape = CircleShape,
+                            ambientColor = fabContainerColor.copy(alpha = 0.3f),
+                            spotColor = fabContainerColor.copy(alpha = 0.35f)
+                        )
+                        .clip(CircleShape)
+                        .waterDropGlass(
+                            enabled = true,
+                            shape = CircleShape,
+                            tintColor = fabContainerColor,
+                            isDark = isDark,
+                            borderWidth = 1.25.dp,
+                            tintAlpha = 0.88f
+                        )
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = ripple(bounded = true),
+                            role = Role.Button,
+                            onClick = saveAction
+                        )
+                        .testTag("editor_save_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = stringResource(R.string.save_note_cd),
+                        tint = fabContentColor
+                    )
+                }
+            } else {
+                FloatingActionButton(
+                    onClick = saveAction,
+                    containerColor = fabContainerColor,
+                    contentColor = fabContentColor,
+                    shape = if (materialUiEnabled) RoundedCornerShape(16.dp) else CircleShape,
+                    modifier = Modifier
+                        .imePadding()
+                        .navigationBarsPadding()
+                        .testTag("editor_save_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = stringResource(R.string.save_note_cd)
+                    )
+                }
             }
         }
     ) { innerPadding ->
@@ -622,6 +852,12 @@ fun NoteEditorScreen(
                         .widthIn(max = 760.dp)
                         .align(Alignment.TopCenter)
                 ) {
+                    val composeTextAlign = when (uiState.textAlignment) {
+                        NoteTextAlignment.LEFT -> TextAlign.Left
+                        NoteTextAlignment.CENTER -> TextAlign.Center
+                        NoteTextAlignment.RIGHT -> TextAlign.Right
+                    }
+
                     // Heading Text Input (default 22sp)
                     val effectiveHeadingSp = if (uiState.headingTextSizeSp > 0) {
                         uiState.headingTextSizeSp
@@ -643,7 +879,9 @@ fun NoteEditorScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = headingFontSize,
                                 lineHeight = headingLineHeight,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                textAlign = composeTextAlign,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
                         BasicTextField(
@@ -654,6 +892,7 @@ fun NoteEditorScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = headingFontSize,
                                 lineHeight = headingLineHeight,
+                                textAlign = composeTextAlign,
                                 color = MaterialTheme.colorScheme.onBackground
                             ),
                             keyboardOptions = KeyboardOptions(
@@ -675,64 +914,16 @@ fun NoteEditorScreen(
                     )
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // Body or Checklist Content Area
-                    val composeTextAlign = when (uiState.textAlignment) {
-                        NoteTextAlignment.LEFT -> TextAlign.Left
-                        NoteTextAlignment.CENTER -> TextAlign.Center
-                        NoteTextAlignment.RIGHT -> TextAlign.Right
-                    }
-                    val effectiveBodySp = if (uiState.textSizeSp > 0) uiState.textSizeSp else DEFAULT_NOTE_TEXT_SIZE_SP
-                    val bodyFontSize = effectiveBodySp.sp
-                    val bodyLineHeight = (effectiveBodySp * 1.55f).sp
-                    val effectiveTickSp = if (uiState.textSizeSp > 0) uiState.textSizeSp else DEFAULT_NOTE_TEXT_SIZE_SP
-
-                    if (uiState.noteType == NoteType.TEXT) {
-                        val scrollState = rememberScrollState()
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .verticalScroll(scrollState)
-                                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 96.dp)
-                        ) {
-                            if (uiState.body.isEmpty()) {
-                                Text(
-                                    text = stringResource(R.string.editor_body_hint),
-                                    style = MaterialTheme.typography.bodyLarge.copy(
-                                        fontSize = bodyFontSize,
-                                        lineHeight = bodyLineHeight,
-                                        textAlign = composeTextAlign
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                            BasicTextField(
-                                value = uiState.body,
-                                onValueChange = viewModel::onBodyChange,
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                    fontSize = bodyFontSize,
-                                    lineHeight = bodyLineHeight,
-                                    textAlign = composeTextAlign,
-                                    color = MaterialTheme.colorScheme.onBackground
-                                ),
-                                keyboardOptions = KeyboardOptions(
-                                    capitalization = KeyboardCapitalization.Sentences
-                                ),
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.secondary),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(480.dp)
-                                    .onFocusChanged { if (it.isFocused) activeTextTarget = EditorTextTarget.BODY }
-                                    .testTag("editor_body_input")
-                            )
+                    // Body, Tick List, or Mixed Content Area
+                    if (uiState.isPureChecklist) {
+                        val tickBlocks = remember(uiState.blocks) {
+                            uiState.blocks.filterIsInstance<EditableBlock.TickBlock>()
                         }
-                    } else {
-                        val uncompletedItems = remember(uiState.checklistItems) {
-                            uiState.checklistItems.filterNot { it.isChecked }
+                        val uncompletedItems = remember(tickBlocks) {
+                            tickBlocks.filterNot { it.isChecked }
                         }
-                        val completedItems = remember(uiState.checklistItems) {
-                            uiState.checklistItems.filter { it.isChecked }
+                        val completedItems = remember(tickBlocks) {
+                            tickBlocks.filter { it.isChecked }
                         }
 
                         LazyColumn(
@@ -754,22 +945,25 @@ fun NoteEditorScreen(
                                 Box(modifier = Modifier.animateItem()) {
                                     ChecklistEditorRow(
                                         item = item,
-                                        textSizeSp = effectiveTickSp,
+                                        textSizeSp = item.textSizeSp,
                                         textAlign = composeTextAlign,
-                                        shouldFocus = uiState.focusNewItemKey == item.localKey,
-                                        onFocusConsumed = viewModel::consumeFocusNewItemKey,
-                                        onFocused = { activeTextTarget = EditorTextTarget.BODY },
+                                        shouldFocus = uiState.focusBlockKey == item.localKey,
+                                        onFocusConsumed = viewModel::consumeFocusBlockKey,
+                                        onFocused = {
+                                            viewModel.setActiveBlock(item.localKey)
+                                            activeTextTarget = EditorTextTarget.BODY
+                                        },
                                         onCheckedChange = { checked ->
-                                            viewModel.onChecklistItemCheckedChange(item.localKey, checked)
+                                            viewModel.onTickBlockCheckedChange(item.localKey, checked)
                                         },
                                         onTextChange = { text ->
-                                            viewModel.onChecklistItemTextChange(item.localKey, text)
+                                            viewModel.onTickBlockTextChange(item.localKey, text)
                                         },
                                         onNextAction = {
-                                            viewModel.addChecklistItem(afterLocalKey = item.localKey)
+                                            viewModel.addTickBlock(afterLocalKey = item.localKey)
                                         },
                                         onRemove = {
-                                            viewModel.removeChecklistItem(item.localKey)
+                                            viewModel.removeTickBlock(item.localKey)
                                         }
                                     )
                                 }
@@ -777,7 +971,7 @@ fun NoteEditorScreen(
 
                             item(key = "add_item_row") {
                                 Surface(
-                                    onClick = { viewModel.addChecklistItem() },
+                                    onClick = { viewModel.addTickBlock() },
                                     shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                                     modifier = Modifier
@@ -854,22 +1048,93 @@ fun NoteEditorScreen(
                                     Box(modifier = Modifier.animateItem()) {
                                         ChecklistEditorRow(
                                             item = item,
-                                            textSizeSp = effectiveTickSp,
+                                            textSizeSp = item.textSizeSp,
                                             textAlign = composeTextAlign,
-                                            shouldFocus = uiState.focusNewItemKey == item.localKey,
-                                            onFocusConsumed = viewModel::consumeFocusNewItemKey,
-                                            onFocused = { activeTextTarget = EditorTextTarget.BODY },
+                                            shouldFocus = uiState.focusBlockKey == item.localKey,
+                                            onFocusConsumed = viewModel::consumeFocusBlockKey,
+                                            onFocused = {
+                                                viewModel.setActiveBlock(item.localKey)
+                                                activeTextTarget = EditorTextTarget.BODY
+                                            },
                                             onCheckedChange = { checked ->
-                                                viewModel.onChecklistItemCheckedChange(item.localKey, checked)
+                                                viewModel.onTickBlockCheckedChange(item.localKey, checked)
                                             },
                                             onTextChange = { text ->
-                                                viewModel.onChecklistItemTextChange(item.localKey, text)
+                                                viewModel.onTickBlockTextChange(item.localKey, text)
                                             },
                                             onNextAction = {
-                                                viewModel.addChecklistItem(afterLocalKey = item.localKey)
+                                                viewModel.addTickBlock(afterLocalKey = item.localKey)
                                             },
                                             onRemove = {
-                                                viewModel.removeChecklistItem(item.localKey)
+                                                viewModel.removeTickBlock(item.localKey)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        val isSingleBlock = uiState.blocks.size == 1
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 4.dp,
+                                bottom = 96.dp
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            items(
+                                items = uiState.blocks,
+                                key = { it.localKey }
+                            ) { block ->
+                                when (block) {
+                                    is EditableBlock.TextBlock -> {
+                                        TextBlockEditorRow(
+                                            block = block,
+                                            isOnlyBlock = isSingleBlock,
+                                            textAlign = composeTextAlign,
+                                            shouldFocus = uiState.focusBlockKey == block.localKey,
+                                            onFocusConsumed = viewModel::consumeFocusBlockKey,
+                                            onFocused = {
+                                                viewModel.setActiveBlock(block.localKey)
+                                                activeTextTarget = EditorTextTarget.BODY
+                                            },
+                                            onValueChanged = { newText, selStart, selEnd ->
+                                                viewModel.onTextBlockChanged(
+                                                    localKey = block.localKey,
+                                                    newText = newText,
+                                                    selectionStart = selStart,
+                                                    selectionEnd = selEnd
+                                                )
+                                            }
+                                        )
+                                    }
+                                    is EditableBlock.TickBlock -> {
+                                        ChecklistEditorRow(
+                                            item = block,
+                                            textSizeSp = block.textSizeSp,
+                                            textAlign = composeTextAlign,
+                                            shouldFocus = uiState.focusBlockKey == block.localKey,
+                                            onFocusConsumed = viewModel::consumeFocusBlockKey,
+                                            onFocused = {
+                                                viewModel.setActiveBlock(block.localKey)
+                                                activeTextTarget = EditorTextTarget.BODY
+                                            },
+                                            onCheckedChange = { checked ->
+                                                viewModel.onTickBlockCheckedChange(block.localKey, checked)
+                                            },
+                                            onTextChange = { text ->
+                                                viewModel.onTickBlockTextChange(block.localKey, text)
+                                            },
+                                            onNextAction = {
+                                                viewModel.addTickBlock(afterLocalKey = block.localKey)
+                                            },
+                                            onRemove = {
+                                                viewModel.removeTickBlock(block.localKey)
                                             }
                                         )
                                     }
@@ -924,9 +1189,171 @@ fun NoteEditorScreen(
     }
 }
 
+private class ParagraphStyleVisualTransformation(
+    private val paragraphSizesSp: List<Int>,
+    private val textAlign: TextAlign
+) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val raw = text.text
+        if (raw.isEmpty()) {
+            return TransformedText(text, OffsetMapping.Identity)
+        }
+        val builder = AnnotatedString.Builder(raw)
+        var lineStart = 0
+        var paraIdx = 0
+        var i = 0
+        while (i <= raw.length) {
+            if (i == raw.length || raw[i] == '\n') {
+                val sp = paragraphSizesSp.getOrElse(paraIdx) { DEFAULT_NOTE_TEXT_SIZE_SP }
+                val lineHeightSp = (sp * 1.55f).sp
+                val paraEnd = if (i < raw.length) i + 1 else i
+                if (paraEnd > lineStart) {
+                    builder.addStyle(
+                        style = ParagraphStyle(
+                            textAlign = textAlign,
+                            lineHeight = lineHeightSp
+                        ),
+                        start = lineStart,
+                        end = paraEnd
+                    )
+                    builder.addStyle(
+                        style = SpanStyle(fontSize = sp.sp),
+                        start = lineStart,
+                        end = paraEnd
+                    )
+                }
+                lineStart = i + 1
+                paraIdx++
+            }
+            i++
+        }
+        return TransformedText(builder.toAnnotatedString(), OffsetMapping.Identity)
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ParagraphStyleVisualTransformation) return false
+        return paragraphSizesSp == other.paragraphSizesSp && textAlign == other.textAlign
+    }
+
+    override fun hashCode(): Int {
+        return 31 * paragraphSizesSp.hashCode() + textAlign.hashCode()
+    }
+}
+
+@Composable
+private fun TextBlockEditorRow(
+    block: EditableBlock.TextBlock,
+    isOnlyBlock: Boolean,
+    textAlign: TextAlign,
+    shouldFocus: Boolean,
+    onFocusConsumed: () -> Unit,
+    onFocused: () -> Unit,
+    onValueChanged: (String, Int, Int) -> Unit
+) {
+    val focusRequester = remember { FocusRequester() }
+    val sizes = remember(block.text, block.paragraphSizesSp) {
+        block.normalizedParagraphSizes()
+    }
+    var tfv by remember(block.localKey) {
+        mutableStateOf(
+            TextFieldValue(
+                text = block.text,
+                selection = TextRange(
+                    block.selectionStart.coerceIn(0, block.text.length),
+                    block.selectionEnd.coerceIn(0, block.text.length)
+                )
+            )
+        )
+    }
+
+    LaunchedEffect(block.text, block.selectionStart, block.selectionEnd) {
+        val clampedStart = block.selectionStart.coerceIn(0, block.text.length)
+        val clampedEnd = block.selectionEnd.coerceIn(0, block.text.length)
+        if (tfv.text != block.text ||
+            tfv.selection.start != clampedStart ||
+            tfv.selection.end != clampedEnd
+        ) {
+            tfv = TextFieldValue(
+                text = block.text,
+                selection = TextRange(clampedStart, clampedEnd)
+            )
+        }
+    }
+
+    LaunchedEffect(shouldFocus) {
+        if (shouldFocus) {
+            focusRequester.requestFocus()
+            onFocusConsumed()
+        }
+    }
+
+    val activeParaIdx = remember(block.text, tfv.selection) {
+        NoteEditorViewModel.coveredParagraphIndices(
+            text = block.text,
+            selStart = tfv.selection.start,
+            selEnd = tfv.selection.end
+        ).first
+    }
+    val activeParaSize = sizes.getOrElse(activeParaIdx) { DEFAULT_NOTE_TEXT_SIZE_SP }
+    val visualTransformation = remember(sizes, textAlign) {
+        ParagraphStyleVisualTransformation(
+            paragraphSizesSp = sizes,
+            textAlign = textAlign
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 4.dp)
+    ) {
+        if (block.text.isEmpty() && isOnlyBlock) {
+            Text(
+                text = stringResource(R.string.editor_body_hint),
+                style = MaterialTheme.typography.bodyLarge.copy(
+                    fontSize = activeParaSize.sp,
+                    lineHeight = (activeParaSize * 1.55f).sp,
+                    textAlign = textAlign
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        BasicTextField(
+            value = tfv,
+            onValueChange = { updated ->
+                tfv = updated
+                onValueChanged(updated.text, updated.selection.start, updated.selection.end)
+            },
+            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                fontSize = activeParaSize.sp,
+                lineHeight = (activeParaSize * 1.55f).sp,
+                textAlign = textAlign,
+                color = MaterialTheme.colorScheme.onBackground
+            ),
+            visualTransformation = visualTransformation,
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.Sentences
+            ),
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.secondary),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (isOnlyBlock) Modifier.defaultMinSize(minHeight = 420.dp) else Modifier
+                )
+                .focusRequester(focusRequester)
+                .onFocusChanged { if (it.isFocused) onFocused() }
+                .testTag(
+                    if (isOnlyBlock) "editor_body_input" else "editor_text_block_${block.localKey}"
+                )
+        )
+    }
+}
+
 @Composable
 private fun ChecklistEditorRow(
-    item: EditableChecklistItem,
+    item: EditableBlock.TickBlock,
     textSizeSp: Int,
     textAlign: TextAlign,
     shouldFocus: Boolean,

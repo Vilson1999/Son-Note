@@ -64,40 +64,83 @@ fun ColoredTagChip(
     val palette = TagColor.fromIndex(tag.colorIndex)
     val bgColor = if (isDark) palette.darkBg else palette.lightBg
     val fgColor = if (isDark) palette.darkFg else palette.lightFg
+    val waterDropEnabled = LocalWaterDropUiEnabled.current
+    val pillShape = RoundedCornerShape(50)
 
-    Surface(
-        modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        shape = RoundedCornerShape(50),
-        color = bgColor,
-        border = BorderStroke(0.8.dp, palette.dotColor.copy(alpha = 0.28f))
-    ) {
-        Row(
-            modifier = Modifier.padding(
-                horizontal = if (compact) 8.dp else 11.dp,
-                vertical = if (compact) 3.dp else 6.dp
-            ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+    if (waterDropEnabled) {
+        WaterDropPillSurface(
+            modifier = modifier
+                .clip(pillShape)
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+            waterDropEnabled = true,
+            shape = pillShape,
+            containerColor = bgColor,
+            contentColor = fgColor,
+            borderWidth = 1.dp,
+            tintAlpha = if (isDark) 0.72f else 0.88f
         ) {
-            Box(
-                modifier = Modifier
-                    .size(if (compact) 7.dp else 8.dp)
-                    .clip(CircleShape)
-                    .background(palette.dotColor)
-            )
-            Text(
-                text = tag.name,
-                style = if (compact) {
-                    MaterialTheme.typography.labelSmall
-                } else {
-                    MaterialTheme.typography.labelMedium
-                },
-                color = fgColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                modifier = Modifier.padding(
+                    horizontal = if (compact) 8.dp else 11.dp,
+                    vertical = if (compact) 3.dp else 6.dp
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(if (compact) 7.dp else 8.dp)
+                        .clip(CircleShape)
+                        .background(palette.dotColor)
+                )
+                Text(
+                    text = tag.name,
+                    style = if (compact) {
+                        MaterialTheme.typography.labelSmall
+                    } else {
+                        MaterialTheme.typography.labelMedium
+                    },
+                    color = fgColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    } else {
+        Surface(
+            modifier = modifier
+                .clip(pillShape)
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+            shape = pillShape,
+            color = bgColor,
+            border = BorderStroke(0.8.dp, palette.dotColor.copy(alpha = 0.28f))
+        ) {
+            Row(
+                modifier = Modifier.padding(
+                    horizontal = if (compact) 8.dp else 11.dp,
+                    vertical = if (compact) 3.dp else 6.dp
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(if (compact) 7.dp else 8.dp)
+                        .clip(CircleShape)
+                        .background(palette.dotColor)
+                )
+                Text(
+                    text = tag.name,
+                    style = if (compact) {
+                        MaterialTheme.typography.labelSmall
+                    } else {
+                        MaterialTheme.typography.labelMedium
+                    },
+                    color = fgColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

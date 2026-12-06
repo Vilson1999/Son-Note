@@ -70,6 +70,15 @@ class SettingsViewModel(
         backupManager.trackPendingSave(job)
     }
 
+    fun setWaterDropUiEnabled(enabled: Boolean) {
+        val job = persistScope.launch {
+            withContext(NonCancellable) {
+                settingsRepository.setWaterDropUiEnabled(enabled)
+            }
+        }
+        backupManager.trackPendingSave(job)
+    }
+
     fun setGridRows(rows: Int) {
         val job = persistScope.launch {
             withContext(NonCancellable) {

@@ -71,11 +71,16 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.ChecklistItemEntity
+import com.example.data.local.ContentBlockKind
+import com.example.data.local.NoteContentCodec
 import com.example.data.local.NoteType
 import com.example.data.local.NoteWithItems
 import com.example.data.preferences.AppSettings
 import com.example.data.preferences.ThemeMode
 import com.example.ui.components.ColoredTagChip
+import com.example.ui.components.WaterDropIconBadge
+import com.example.ui.components.WaterDropPillSurface
+import com.example.ui.components.waterDropGlass
 import com.example.ui.theme.DarkGridActionHalo
 import com.example.ui.theme.DarkGridActionPinnedTint
 import com.example.ui.theme.DarkGridActionTint
@@ -117,6 +122,7 @@ fun NoteCard(
     var menuExpanded by remember { mutableStateOf(false) }
 
     val materialUiEnabled = settings.materialDesignUiEnabled
+    val waterDropUiEnabled = settings.waterDropUiEnabled
     val cardShape = RoundedCornerShape(if (materialUiEnabled) 22.dp else 18.dp)
 
     val cardColor by animateColorAsState(
@@ -239,6 +245,7 @@ fun NoteCard(
                         isGrid = true,
                         isDark = isDark,
                         materialUiEnabled = materialUiEnabled,
+                        waterDropUiEnabled = waterDropUiEnabled,
                         isSelectionMode = isSelectionMode,
                         isSelected = isSelected,
                         isCompactGrid = isCompactGrid,
@@ -279,7 +286,48 @@ fun NoteCard(
                             (twoH - oneLineH).coerceAtLeast(oneLineH)
                         }
 
-                        if (note.type == NoteType.TEXT) {
+                        val decodedBlocks = remember(note.contentBlocksJson) {
+                            if (note.contentBlocksJson.isNotBlank()) {
+                                NoteContentCodec.decode(note.contentBlocksJson)
+                            } else {
+                                emptyList()
+                            }
+                        }
+                        val isMixedContent = remember(decodedBlocks) {
+                            decodedBlocks.any { it.kind == ContentBlockKind.TICK } &&
+                                decodedBlocks.any { it.kind == ContentBlockKind.TEXT }
+                        }
+
+                        if (isMixedContent) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                decodedBlocks.forEach { block ->
+                                    if (block.kind == ContentBlockKind.TEXT) {
+                                        val cleanText = block.text.trim()
+                                        if (cleanText.isNotEmpty()) {
+                                            Text(
+                                                text = cleanText,
+                                                style = bodyStyle,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 3,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                    } else if (block.text.isNotBlank()) {
+                                        ChecklistPreviewRow(
+                                            item = ChecklistItemEntity(
+                                                text = block.text.trim(),
+                                                isChecked = block.isChecked
+                                            ),
+                                            maxLines = 2
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (note.type == NoteType.TEXT) {
                             val trimmedBody = remember(note.body) { note.body.trim() }
                             if (trimmedBody.isNotEmpty()) {
                                 val fittingLines = remember(
@@ -447,7 +495,8 @@ fun NoteCard(
                     showTags = noteTags.isNotEmpty(),
                     isGrid = true,
                     isCompactGrid = isCompactGrid,
-                    isDark = isDark
+                    isDark = isDark,
+                    waterDropUiEnabled = waterDropUiEnabled
                 )
             }
         } else {
@@ -482,7 +531,8 @@ fun NoteCard(
                         showTags = noteTags.isNotEmpty(),
                         isGrid = false,
                         isCompactGrid = false,
-                        isDark = isDark
+                        isDark = isDark,
+                        waterDropUiEnabled = waterDropUiEnabled
                     )
                 }
 
@@ -492,6 +542,7 @@ fun NoteCard(
                     isGrid = false,
                     isDark = isDark,
                     materialUiEnabled = materialUiEnabled,
+                    waterDropUiEnabled = waterDropUiEnabled,
                     isSelectionMode = isSelectionMode,
                     isSelected = isSelected,
                     isCompactGrid = false,
@@ -519,6 +570,7 @@ private fun NoteCardActions(
     isGrid: Boolean,
     isDark: Boolean,
     materialUiEnabled: Boolean,
+    waterDropUiEnabled: Boolean,
     isSelectionMode: Boolean,
     isSelected: Boolean,
     isCompactGrid: Boolean,
@@ -536,7 +588,7 @@ private fun NoteCardActions(
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (isGrid && !isSelectionMode) 2.dp else 0.dp)
+        horizontalArrangement = Arrangement.spacedBy(if (isGrid && !isSelectionMode) 2.dp else if (waterDropUiEnabled && !isSelectionMode) 4.dp else 0.dp)
     ) {
         if (isSelectionMode) {
             Box(
@@ -545,20 +597,46 @@ private fun NoteCardActions(
                     .testTag("note_selection_indicator_$noteId"),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = if (isSelected) {
-                        Icons.Filled.CheckCircle
-                    } else {
-                        Icons.Outlined.Circle
-                    },
-                    contentDescription = if (isSelected) "Selected" else "Not selected",
-                    modifier = Modifier.size(if (isCompactGrid) 18.dp else 24.dp),
-                    tint = if (isSelected) {
-                        MaterialTheme.colorScheme.secondary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                val indicatorColor = if (isSelected) {
+                    MaterialTheme.colorScheme.secondary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                }
+                if (waterDropUiEnabled) {
+                    WaterDropIconBadge(
+                        waterDropEnabled = true,
+                        shape = CircleShape,
+                        containerColor = if (isSelected) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        contentColor = indicatorColor,
+                        modifier = Modifier.size((actionButtonSize - 4.dp).coerceAtLeast(20.dp))
+                    ) {
+                        Icon(
+                            imageVector = if (isSelected) {
+                                Icons.Filled.CheckCircle
+                            } else {
+                                Icons.Outlined.Circle
+                            },
+                            contentDescription = if (isSelected) "Selected" else "Not selected",
+                            modifier = Modifier.size(if (isCompactGrid) 14.dp else 18.dp),
+                            tint = indicatorColor
+                        )
                     }
-                )
+                } else {
+                    Icon(
+                        imageVector = if (isSelected) {
+                            Icons.Filled.CheckCircle
+                        } else {
+                            Icons.Outlined.Circle
+                        },
+                        contentDescription = if (isSelected) "Selected" else "Not selected",
+                        modifier = Modifier.size(if (isCompactGrid) 18.dp else 24.dp),
+                        tint = indicatorColor
+                    )
+                }
             }
         } else {
             val pinTint = when {
@@ -573,14 +651,16 @@ private fun NoteCardActions(
                 MaterialTheme.colorScheme.onSurface
             }
             val pinHalo = when {
-                !isGrid -> null
-                isPinned -> if (isDark) DarkGridPinnedHalo else LightGridPinnedHalo
-                else -> if (isDark) DarkGridActionHalo else LightGridActionHalo
+                isGrid && isPinned -> if (isDark) DarkGridPinnedHalo else LightGridPinnedHalo
+                isGrid -> if (isDark) DarkGridActionHalo else LightGridActionHalo
+                waterDropUiEnabled && isPinned -> MaterialTheme.colorScheme.secondaryContainer
+                waterDropUiEnabled -> MaterialTheme.colorScheme.surfaceContainerHigh
+                else -> null
             }
-            val moreHalo = if (isGrid) {
-                if (isDark) DarkGridActionHalo else LightGridActionHalo
-            } else {
-                null
+            val moreHalo = when {
+                isGrid -> if (isDark) DarkGridActionHalo else LightGridActionHalo
+                waterDropUiEnabled -> MaterialTheme.colorScheme.surfaceContainerHigh
+                else -> null
             }
             val haloSize = (actionButtonSize - 4.dp).coerceAtLeast(20.dp)
 
@@ -595,7 +675,20 @@ private fun NoteCardActions(
                         Modifier
                             .size(haloSize)
                             .clip(CircleShape)
-                            .background(pinHalo)
+                            .then(
+                                if (waterDropUiEnabled) {
+                                    Modifier.waterDropGlass(
+                                        enabled = true,
+                                        shape = CircleShape,
+                                        tintColor = pinHalo,
+                                        isDark = isDark,
+                                        borderWidth = 0.85.dp,
+                                        tintAlpha = if (isDark) 0.56f else 0.82f
+                                    )
+                                } else {
+                                    Modifier.background(pinHalo)
+                                }
+                            )
                     } else {
                         Modifier
                     },
@@ -626,7 +719,20 @@ private fun NoteCardActions(
                             Modifier
                                 .size(haloSize)
                                 .clip(CircleShape)
-                                .background(moreHalo)
+                                .then(
+                                    if (waterDropUiEnabled) {
+                                        Modifier.waterDropGlass(
+                                            enabled = true,
+                                            shape = CircleShape,
+                                            tintColor = moreHalo,
+                                            isDark = isDark,
+                                            borderWidth = 0.85.dp,
+                                            tintAlpha = if (isDark) 0.56f else 0.82f
+                                        )
+                                    } else {
+                                        Modifier.background(moreHalo)
+                                    }
+                                )
                         } else {
                             Modifier
                         },
@@ -735,7 +841,8 @@ private fun NoteCardFooter(
     showTags: Boolean,
     isGrid: Boolean,
     isCompactGrid: Boolean,
-    isDark: Boolean
+    isDark: Boolean,
+    waterDropUiEnabled: Boolean
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -773,19 +880,11 @@ private fun NoteCardFooter(
                         )
                     }
                     if (noteTags.size > maxTagsToShow) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.surfaceVariant
-                        ) {
-                            Text(
-                                text = "+${noteTags.size - maxTagsToShow}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                            )
-                        }
+                        OverflowTagPill(
+                            count = noteTags.size - maxTagsToShow,
+                            waterDropUiEnabled = waterDropUiEnabled,
+                            horizontalPad = 6.dp
+                        )
                     }
                 }
             } else {
@@ -802,20 +901,53 @@ private fun NoteCardFooter(
                         )
                     }
                     if (noteTags.size > maxTagsToShow) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.surfaceVariant
-                        ) {
-                            Text(
-                                text = "+${noteTags.size - maxTagsToShow}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                            )
-                        }
+                        OverflowTagPill(
+                            count = noteTags.size - maxTagsToShow,
+                            waterDropUiEnabled = waterDropUiEnabled,
+                            horizontalPad = 7.dp
+                        )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun OverflowTagPill(
+    count: Int,
+    waterDropUiEnabled: Boolean,
+    horizontalPad: androidx.compose.ui.unit.Dp
+) {
+    if (waterDropUiEnabled) {
+        WaterDropPillSurface(
+            waterDropEnabled = true,
+            shape = RoundedCornerShape(50),
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+        ) {
+            Text(
+                text = "+$count",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = horizontalPad, vertical = 3.dp)
+            )
+        }
+    } else {
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = MaterialTheme.colorScheme.surfaceVariant
+        ) {
+            Text(
+                text = "+$count",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = horizontalPad, vertical = 3.dp)
+            )
         }
     }
 }

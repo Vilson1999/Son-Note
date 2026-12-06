@@ -48,6 +48,7 @@ class SettingsRepository(private val context: Context) {
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
         val MATERIAL_DESIGN_UI_ENABLED = booleanPreferencesKey("material_design_ui_enabled")
         val MATERIAL_DESIGN_THEME_ENABLED = booleanPreferencesKey("material_design_theme_enabled")
+        val WATER_DROP_UI_ENABLED = booleanPreferencesKey("water_drop_ui_enabled")
         val BACKUP_FOLDER_URI = stringPreferencesKey("backup_folder_uri")
         val BACKUP_FOLDER_NAME = stringPreferencesKey("backup_folder_name")
     }
@@ -67,6 +68,7 @@ class SettingsRepository(private val context: Context) {
             gridColumns = (prefs[Keys.GRID_COLUMNS] ?: DEFAULT_GRID_COLUMNS).coerceIn(1, 4),
             materialDesignUiEnabled = prefs[Keys.MATERIAL_DESIGN_UI_ENABLED] ?: true,
             materialDesignThemeEnabled = prefs[Keys.MATERIAL_DESIGN_THEME_ENABLED] ?: true,
+            waterDropUiEnabled = prefs[Keys.WATER_DROP_UI_ENABLED] ?: true,
             backupFolderUri = prefs[Keys.BACKUP_FOLDER_URI],
             backupFolderName = prefs[Keys.BACKUP_FOLDER_NAME] ?: ""
         )
@@ -126,6 +128,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.GRID_COLUMNS] = backupSettings.gridColumns.coerceIn(1, 4)
             prefs[Keys.MATERIAL_DESIGN_UI_ENABLED] = backupSettings.materialDesignUiEnabled
             prefs[Keys.MATERIAL_DESIGN_THEME_ENABLED] = backupSettings.materialDesignThemeEnabled
+            prefs[Keys.WATER_DROP_UI_ENABLED] = backupSettings.waterDropUiEnabled
             prefs[Keys.HAS_USER_SETTINGS] = true
         }
     }
@@ -173,5 +176,9 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setMaterialDesignThemeEnabled(enabled: Boolean) {
         updateSettings { it[Keys.MATERIAL_DESIGN_THEME_ENABLED] = enabled }
+    }
+
+    suspend fun setWaterDropUiEnabled(enabled: Boolean) {
+        updateSettings { it[Keys.WATER_DROP_UI_ENABLED] = enabled }
     }
 }

@@ -377,23 +377,28 @@ class FolioNotesTest {
     }
 
     @Test
-    fun `material design UI and theme toggles default to true and persist changes`() = runTest {
+    fun `appearance toggles default to true and persist changes`() = runTest {
         val settingsRepo = SettingsRepository(context)
         val initial = settingsRepo.settingsFlow.first()
         assertTrue(initial.materialDesignUiEnabled)
         assertTrue(initial.materialDesignThemeEnabled)
+        assertTrue(initial.waterDropUiEnabled)
 
         settingsRepo.setMaterialDesignUiEnabled(false)
         settingsRepo.setMaterialDesignThemeEnabled(false)
+        settingsRepo.setWaterDropUiEnabled(false)
         val disabled = settingsRepo.settingsFlow.first()
         assertFalse(disabled.materialDesignUiEnabled)
         assertFalse(disabled.materialDesignThemeEnabled)
+        assertFalse(disabled.waterDropUiEnabled)
 
         settingsRepo.setMaterialDesignUiEnabled(true)
         settingsRepo.setMaterialDesignThemeEnabled(true)
+        settingsRepo.setWaterDropUiEnabled(true)
         val reEnabled = settingsRepo.settingsFlow.first()
         assertTrue(reEnabled.materialDesignUiEnabled)
         assertTrue(reEnabled.materialDesignThemeEnabled)
+        assertTrue(reEnabled.waterDropUiEnabled)
     }
 
     @Test
@@ -405,7 +410,8 @@ class FolioNotesTest {
             gridRows = 3,
             gridColumns = 3,
             materialDesignUiEnabled = false,
-            materialDesignThemeEnabled = false
+            materialDesignThemeEnabled = false,
+            waterDropUiEnabled = false
         )
 
         val json = NoteBackupManager.serializeBackupJson(
@@ -424,6 +430,7 @@ class FolioNotesTest {
         assertEquals(3, restored.gridColumns)
         assertFalse(restored.materialDesignUiEnabled)
         assertFalse(restored.materialDesignThemeEnabled)
+        assertFalse(restored.waterDropUiEnabled)
     }
 
     @Test
@@ -576,5 +583,114 @@ class FolioNotesTest {
         assertEquals(18, defaultChecklist.textSizeSp)
         assertTrue(com.example.data.local.AVAILABLE_NOTE_TEXT_SIZES.contains(22))
         assertTrue(com.example.data.local.AVAILABLE_NOTE_TEXT_SIZES.contains(18))
+    }
+
+    @Test
+    fun `per paragraph and per row text size only updates active row leaving others unchanged`() = runTest {
+        val settingsRepo = SettingsRepository(context)
+        val viewModel = com.example.ui.editor.NoteEditorViewModel(
+            initialNoteId = 0L,
+            initialNoteType = NoteType.TEXT,
+            notesRepository = repository,
+            settingsRepository = settingsRepo
+        )
+
+        val textKey = viewModel.uiState.value.blocks.first().localKey
+        val threeParagraphs = "First line\nSecond line\nThird line"
+        // Place cursor inside "Second line" (offset 14)
+        viewModel.onTextBlockChanged(
+            localKey = textKey,
+            newText = threeParagraphs,
+            selectionStart = 14,
+            selectionEnd = 14
+        )
+        viewModel.setBodyTextSizeSp(26)
+
+        val afterResize = viewModel.uiState.value.blocks.first() as com.example.ui.editor.EditableBlock.TextBlock
+        assertEquals(listOf(18, 26, 18), afterResize.normalizedParagraphSizes())
+        assertEquals(26, viewModel.uiState.value.activeBodyTextSizeSp())
+
+        // Moving cursor to first paragraph shows 18 as active size without touching paragraph 2
+        viewModel.onTextBlockChanged(
+            localKey = textKey,
+            newText = threeParagraphs,
+            selectionStart = 2,
+            selectionEnd = 2
+        )
+        assertEquals(18, viewModel.uiState.value.activeBodyTextSizeSp())
+        assertEquals(listOf(18, 26, 18), (viewModel.uiState.value.blocks.first() as com.example.ui.editor.EditableBlock.TextBlock).normalizedParagraphSizes())
+
+        // Convert all to ticks, resize only the second tick row
+        viewModel.convertAll()
+        val ticks = viewModel.uiState.value.blocks.filterIsInstance<com.example.ui.editor.EditableBlock.TickBlock>()
+        assertEquals(3, ticks.size)
+        assertEquals(listOf(18, 26, 18), ticks.map { it.textSizeSp })
+
+        viewModel.setActiveBlock(ticks[0].localKey)
+        viewModel.setBodyTextSizeSp(14)
+        val updatedTicks = viewModel.uiState.value.blocks.filterIsInstance<com.example.ui.editor.EditableBlock.TickBlock>()
+        assertEquals(listOf(14, 26, 18), updatedTicks.map { it.textSizeSp })
+    }
+
+    @Test
+    fun `convertSelected converts only cursor row and convertAll converts everything`() = runTest {
+        val settingsRepo = SettingsRepository(context)
+        val viewModel = com.example.ui.editor.NoteEditorViewModel(
+            initialNoteId = 0L,
+            initialNoteType = NoteType.TEXT,
+            notesRepository = repository,
+            settingsRepository = settingsRepo
+        )
+
+        val initialKey = viewModel.uiState.value.blocks.first().localKey
+        val body = "Intro note\nBuy milk\nOutro note"
+        // Cursor sits inside "Buy milk"
+        viewModel.onTextBlockChanged(
+            localKey = initialKey,
+            newText = body,
+            selectionStart = 13,
+            selectionEnd = 13
+        )
+        viewModel.convertSelected()
+
+        val mixedBlocks = viewModel.uiState.value.blocks
+        assertEquals(3, mixedBlocks.size)
+        assertTrue(mixedBlocks[0] is com.example.ui.editor.EditableBlock.TextBlock)
+        assertEquals("Intro note", (mixedBlocks[0] as com.example.ui.editor.EditableBlock.TextBlock).text)
+        assertTrue(mixedBlocks[1] is com.example.ui.editor.EditableBlock.TickBlock)
+        assertEquals("Buy milk", (mixedBlocks[1] as com.example.ui.editor.EditableBlock.TickBlock).text)
+        assertTrue(mixedBlocks[2] is com.example.ui.editor.EditableBlock.TextBlock)
+        assertEquals("Outro note", (mixedBlocks[2] as com.example.ui.editor.EditableBlock.TextBlock).text)
+
+        // Converting the selected tick row back merges adjacent TextBlocks cleanly
+        viewModel.setActiveBlock(mixedBlocks[1].localKey)
+        viewModel.convertSelected()
+        val reMerged = viewModel.uiState.value.blocks
+        assertEquals(1, reMerged.size)
+        assertEquals(body, (reMerged.first() as com.example.ui.editor.EditableBlock.TextBlock).text)
+
+        // ConvertSelected on "Buy milk", save, and verify mixed backup + export
+        val mergedKey = reMerged.first().localKey
+        viewModel.onTextBlockChanged(mergedKey, body, 13, 13)
+        viewModel.convertSelected()
+        viewModel.onTitleChange("Mixed Note")
+        viewModel.saveAndAwait()
+
+        val savedId = viewModel.uiState.value.noteId
+        assertTrue(savedId > 0L)
+        val persisted = repository.getNoteWithItems(savedId)!!
+        val decoded = com.example.data.local.NoteContentCodec.resolveBlocks(persisted)
+        assertEquals(3, decoded.size)
+        assertEquals(com.example.data.local.ContentBlockKind.TICK, decoded[1].kind)
+
+        val plainOut = NoteExporter.formatAsPlainText(persisted, includeHeading = false)
+        assertTrue(plainOut.contains("Intro note"))
+        assertTrue(plainOut.contains("[ ] Buy milk"))
+        assertTrue(plainOut.contains("Outro note"))
+        assertTrue(NoteExporter.renderPdfBytes(persisted).size > 100)
+        assertTrue(NoteExporter.renderImageBytes(persisted, isDark = false).size > 100)
+
+        val backupJson = NoteBackupManager.serializeBackupJson(listOf(persisted), emptyList())
+        assertTrue(backupJson.contains("contentBlocksJson"))
     }
 }

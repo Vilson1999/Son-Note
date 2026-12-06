@@ -34,10 +34,12 @@ import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -70,6 +72,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -88,6 +91,9 @@ import com.example.data.backup.NoteBackupManager
 import com.example.data.preferences.AVAILABLE_GRID_COLUMNS
 import com.example.data.preferences.AVAILABLE_GRID_ROWS
 import com.example.ui.components.MaterialAppBackground
+import com.example.ui.components.WaterDropIconBadge
+import com.example.ui.components.WaterDropIconButton
+import com.example.ui.components.waterDropIconRim
 import com.example.ui.theme.NewsreaderFontFamily
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -99,6 +105,7 @@ fun SettingsScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val settings = uiState.settings
     val materialUiEnabled = settings.materialDesignUiEnabled
+    val waterDropUiEnabled = settings.waterDropUiEnabled
     val context = LocalContext.current
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
@@ -124,7 +131,26 @@ fun SettingsScreen(
                         }
                     ),
                     navigationIcon = {
-                        if (materialUiEnabled) {
+                        if (waterDropUiEnabled) {
+                            WaterDropIconButton(
+                                onClick = onNavigateBack,
+                                waterDropEnabled = true,
+                                containerColor = if (materialUiEnabled) {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier
+                                    .padding(start = 6.dp)
+                                    .testTag("settings_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = stringResource(R.string.back_cd)
+                                )
+                            }
+                        } else if (materialUiEnabled) {
                             FilledTonalIconButton(
                                 onClick = onNavigateBack,
                                 colors = IconButtonDefaults.filledTonalIconButtonColors(
@@ -186,11 +212,11 @@ fun SettingsScreen(
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        // Direct Settings Card 1: Material Design toggles
+                        // Direct Settings Card 1: Appearance toggles
                         SettingsSectionCard(
-                            title = "Material Design",
+                            title = "Appearance",
                             materialUiEnabled = materialUiEnabled,
-                            testTag = "section_material_design"
+                            testTag = "section_appearance"
                         ) {
                             MaterialToggleRow(
                                 icon = if (materialUiEnabled) {
@@ -202,6 +228,7 @@ fun SettingsScreen(
                                 checked = settings.materialDesignUiEnabled,
                                 onCheckedChange = viewModel::setMaterialDesignUiEnabled,
                                 materialUiEnabled = materialUiEnabled,
+                                waterDropUiEnabled = waterDropUiEnabled,
                                 testTag = "toggle_material_design_ui"
                             )
 
@@ -217,7 +244,24 @@ fun SettingsScreen(
                                 checked = settings.materialDesignThemeEnabled,
                                 onCheckedChange = viewModel::setMaterialDesignThemeEnabled,
                                 materialUiEnabled = materialUiEnabled,
+                                waterDropUiEnabled = waterDropUiEnabled,
                                 testTag = "toggle_material_design_theme"
+                            )
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            MaterialToggleRow(
+                                icon = if (waterDropUiEnabled) {
+                                    Icons.Filled.WaterDrop
+                                } else {
+                                    Icons.Outlined.WaterDrop
+                                },
+                                title = "Water Drop UI",
+                                checked = waterDropUiEnabled,
+                                onCheckedChange = viewModel::setWaterDropUiEnabled,
+                                materialUiEnabled = materialUiEnabled,
+                                waterDropUiEnabled = waterDropUiEnabled,
+                                testTag = "toggle_water_drop_ui"
                             )
                         }
 
@@ -268,6 +312,7 @@ fun SettingsScreen(
                             StorageLocationRow(
                                 pathText = formattedLocationPath,
                                 materialUiEnabled = materialUiEnabled,
+                                waterDropUiEnabled = waterDropUiEnabled,
                                 isSyncing = uiState.isSyncing,
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -342,7 +387,10 @@ fun SettingsScreen(
 
                         Spacer(modifier = Modifier.weight(1f))
 
-                        SettingsAppFooter(materialUiEnabled = materialUiEnabled)
+                        SettingsAppFooter(
+                            materialUiEnabled = materialUiEnabled,
+                            waterDropUiEnabled = waterDropUiEnabled
+                        )
                     }
                 }
             }
@@ -354,6 +402,7 @@ fun SettingsScreen(
 private fun StorageLocationRow(
     pathText: String,
     materialUiEnabled: Boolean,
+    waterDropUiEnabled: Boolean,
     isSyncing: Boolean,
     modifier: Modifier = Modifier
 ) {
@@ -374,16 +423,40 @@ private fun StorageLocationRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(
-                imageVector = Icons.Filled.FolderOpen,
-                contentDescription = null,
-                tint = if (materialUiEnabled) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.secondary
-                },
-                modifier = Modifier.size(20.dp)
-            )
+            if (waterDropUiEnabled) {
+                WaterDropIconBadge(
+                    waterDropEnabled = true,
+                    shape = CircleShape,
+                    containerColor = if (materialUiEnabled) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    },
+                    contentColor = if (materialUiEnabled) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.FolderOpen,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            } else {
+                Icon(
+                    imageVector = Icons.Filled.FolderOpen,
+                    contentDescription = null,
+                    tint = if (materialUiEnabled) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.secondary
+                    },
+                    modifier = Modifier.size(20.dp)
+                )
+            }
             Text(
                 text = pathText,
                 style = MaterialTheme.typography.titleSmall,
@@ -465,6 +538,7 @@ private fun MaterialToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     materialUiEnabled: Boolean,
+    waterDropUiEnabled: Boolean,
     testTag: String
 ) {
     Row(
@@ -477,34 +551,53 @@ private fun MaterialToggleRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = if (checked) {
-                if (materialUiEnabled) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.secondaryContainer
-                }
+        val badgeBg = if (checked) {
+            if (materialUiEnabled) {
+                MaterialTheme.colorScheme.primaryContainer
             } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            },
-            modifier = Modifier.size(40.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
+                MaterialTheme.colorScheme.secondaryContainer
+            }
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        }
+        val badgeFg = if (checked) {
+            if (materialUiEnabled) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSecondaryContainer
+            }
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        }
+
+        if (waterDropUiEnabled) {
+            WaterDropIconBadge(
+                waterDropEnabled = true,
+                shape = CircleShape,
+                containerColor = badgeBg,
+                contentColor = badgeFg,
+                modifier = Modifier.size(40.dp)
+            ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (checked) {
-                        if (materialUiEnabled) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        }
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
                     modifier = Modifier.size(20.dp)
                 )
+            }
+        } else {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = badgeBg,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = badgeFg,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
 
@@ -541,7 +634,11 @@ private fun MaterialToggleRow(
 }
 
 @Composable
-private fun SettingsAppFooter(materialUiEnabled: Boolean) {
+private fun SettingsAppFooter(
+    materialUiEnabled: Boolean,
+    waterDropUiEnabled: Boolean
+) {
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -557,15 +654,19 @@ private fun SettingsAppFooter(materialUiEnabled: Boolean) {
             } else {
                 MaterialTheme.colorScheme.surface
             },
-            shadowElevation = if (materialUiEnabled) 6.dp else 4.dp,
-            border = BorderStroke(
-                width = 1.5.dp,
-                color = if (materialUiEnabled) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant
-                }
-            ),
+            shadowElevation = if (waterDropUiEnabled) 10.dp else if (materialUiEnabled) 6.dp else 4.dp,
+            border = if (waterDropUiEnabled) {
+                null
+            } else {
+                BorderStroke(
+                    width = 1.5.dp,
+                    color = if (materialUiEnabled) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    }
+                )
+            },
             modifier = Modifier
                 .size(64.dp)
                 .testTag("settings_footer_icon")
@@ -577,6 +678,12 @@ private fun SettingsAppFooter(materialUiEnabled: Boolean) {
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(CircleShape)
+                    .waterDropIconRim(
+                        enabled = waterDropUiEnabled,
+                        shape = CircleShape,
+                        isDark = isDark,
+                        borderWidth = 1.5.dp
+                    )
             )
         }
 
