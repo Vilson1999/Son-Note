@@ -35,10 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -96,33 +93,10 @@ fun SplashScreen(
         triggerFinish()
     }
 
-    val topGlowColor = colorScheme.secondary.copy(alpha = 0.10f)
-    val bottomGlowColor = colorScheme.primary.copy(alpha = 0.08f)
-
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(colorScheme.background)
-            .drawBehind {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(topGlowColor, colorScheme.background.copy(alpha = 0f)),
-                        center = Offset(size.width * 0.85f, size.height * 0.14f),
-                        radius = size.maxDimension * 0.55f
-                    ),
-                    center = Offset(size.width * 0.85f, size.height * 0.14f),
-                    radius = size.maxDimension * 0.55f
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(bottomGlowColor, colorScheme.background.copy(alpha = 0f)),
-                        center = Offset(size.width * 0.15f, size.height * 0.88f),
-                        radius = size.maxDimension * 0.50f
-                    ),
-                    center = Offset(size.width * 0.15f, size.height * 0.88f),
-                    radius = size.maxDimension * 0.50f
-                )
-            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -147,8 +121,8 @@ fun SplashScreen(
                     .testTag("splash_logo"),
                 shape = CircleShape,
                 color = colorScheme.surface,
-                shadowElevation = if (waterDropEnabled) 16.dp else 12.dp,
-                tonalElevation = 4.dp,
+                shadowElevation = if (waterDropEnabled) 0.dp else 12.dp,
+                tonalElevation = if (waterDropEnabled) 0.dp else 4.dp,
                 border = if (waterDropEnabled) {
                     null
                 } else {

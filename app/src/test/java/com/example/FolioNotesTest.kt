@@ -693,4 +693,176 @@ class FolioNotesTest {
         val backupJson = NoteBackupManager.serializeBackupJson(listOf(persisted), emptyList())
         assertTrue(backupJson.contains("contentBlocksJson"))
     }
+
+    @Test
+    fun `heading note paragraphs and tick rows align independently and persist`() = runTest {
+        val settingsRepo = SettingsRepository(context)
+        val viewModel = com.example.ui.editor.NoteEditorViewModel(
+            initialNoteId = 0L,
+            initialNoteType = NoteType.TEXT,
+            notesRepository = repository,
+            settingsRepository = settingsRepo
+        )
+
+        viewModel.onTitleChange("Centered Title")
+        viewModel.setHeadingAlignment(com.example.data.local.NoteTextAlignment.CENTER)
+
+        val textKey = viewModel.uiState.value.blocks.first().localKey
+        val body = "Left line\nRight line\nCenter tick line"
+        // Put cursor inside "Right line" (offset 12)
+        viewModel.onTextBlockChanged(textKey, body, 12, 12)
+        viewModel.setBodyAlignment(com.example.data.local.NoteTextAlignment.RIGHT)
+
+        val tbAfterRight = viewModel.uiState.value.blocks.first() as com.example.ui.editor.EditableBlock.TextBlock
+        assertEquals(com.example.data.local.NoteTextAlignment.CENTER, viewModel.uiState.value.headingAlignment)
+        assertEquals(
+            listOf(
+                com.example.data.local.NoteTextAlignment.LEFT,
+                com.example.data.local.NoteTextAlignment.RIGHT,
+                com.example.data.local.NoteTextAlignment.LEFT
+            ),
+            tbAfterRight.normalizedParagraphAlignments()
+        )
+
+        // Convert line 3 ("Center tick line") to TickBlock and align it Center independently
+        viewModel.onTextBlockChanged(textKey, body, 25, 25)
+        viewModel.convertSelected()
+        viewModel.setBodyAlignment(com.example.data.local.NoteTextAlignment.CENTER)
+        viewModel.saveAndAwait()
+
+        val savedId = viewModel.uiState.value.noteId
+        val reloaded = repository.getNoteWithItems(savedId)!!
+        assertEquals(com.example.data.local.NoteTextAlignment.CENTER, reloaded.note.textAlignment)
+
+        val blocks = com.example.data.local.NoteContentCodec.resolveBlocks(reloaded)
+        assertEquals(2, blocks.size)
+        assertEquals(
+            listOf(
+                com.example.data.local.NoteTextAlignment.LEFT,
+                com.example.data.local.NoteTextAlignment.RIGHT
+            ),
+            blocks[0].normalizedParagraphAlignments()
+        )
+        assertEquals(com.example.data.local.NoteTextAlignment.CENTER, blocks[1].alignment)
+    }
+
+    @Test
+    fun `deleted notes are never auto-restored from stale json or plain txt backups`() = runTest {
+        val settingsRepo = SettingsRepository(context)
+        val backupManager = NoteBackupManager(context, repository, settingsRepo)
+
+        val id1 = repository.saveNote(
+            note = NoteEntity(
+                title = "Temporary Secret",
+                body = "Do not come back",
+                type = NoteType.TEXT,
+                createdAt = 10_000L,
+                updatedAt = 10_000L
+            ),
+            items = emptyList()
+        )
+        val id2 = repository.saveNote(
+            note = NoteEntity(
+                title = "Keep Me",
+                body = "Permanent content",
+                type = NoteType.TEXT,
+                createdAt = 20_000L,
+                updatedAt = 20_000L
+            ),
+            items = emptyList()
+        )
+
+        val beforeAll = repository.allNotesFlow.first()
+        val staleBackupJson = NoteBackupManager.serializeBackupJson(beforeAll, emptyList())
+        val note1Entry = repository.getNoteWithItems(id1)!!
+        val note1FileName = NoteExporter.buildSuggestedFileName(note1Entry, com.example.data.export.ExportFormat.TEXT)
+        val note1PlainText = NoteExporter.formatAsPlainText(note1Entry)
+
+        // Verify managedTxtFiles metadata is included and parsed cleanly
+        val parsed = NoteBackupManager.parseBackupJson(staleBackupJson)
+        assertTrue(parsed.managedTxtFiles.contains(note1FileName.lowercase()))
+
+        // Delete note 1 through NotesListViewModel
+        val listViewModel = com.example.ui.notes.NotesListViewModel(
+            notesRepository = repository,
+            settingsRepository = settingsRepo,
+            backupManager = backupManager
+        )
+        listViewModel.deleteNote(id1)
+        backupManager.awaitPendingLocalFlushes()
+
+        assertEquals(listOf(id2), repository.allNotesFlow.first().map { it.note.id })
+
+        // Even if stale backup JSON or stale plain-text .txt file still exists on disk and scans run,
+        // the deleted note must NOT be auto-restored.
+        val jsonRestore = backupManager.restoreFromJsonString(staleBackupJson) as RestoreResult.Success
+        assertEquals(0, jsonRestore.restoredNotes)
+
+        val txtRestore = backupManager.importPlainTextFiles(
+            listOf(note1FileName to note1PlainText)
+        ) as RestoreResult.Success
+        assertEquals(0, txtRestore.restoredNotes)
+
+        // Also simulate an "Include Heading" text export sitting in the folder for the deleted note
+        val txtRestoreWithHeading = backupManager.importPlainTextFiles(
+            listOf(
+                note1FileName to NoteExporter.formatAsPlainText(
+                    note1Entry,
+                    includeHeading = true
+                )
+            )
+        ) as RestoreResult.Success
+        assertEquals(0, txtRestoreWithHeading.restoredNotes)
+
+        // Pull-to-refresh must leave only "Keep Me"
+        backupManager.refreshFromStorage()
+        val remaining = repository.allNotesFlow.first()
+        assertEquals(1, remaining.size)
+        assertEquals("Keep Me", remaining.first().note.title)
+    }
+
+    @Test
+    fun `deleteCurrentNote from editor cancels pending edits and does not resurrect on refresh`() = runTest {
+        val settingsRepo = SettingsRepository(context)
+        val backupManager = NoteBackupManager(context, repository, settingsRepo)
+
+        val editorVm = com.example.ui.editor.NoteEditorViewModel(
+            initialNoteId = 0L,
+            initialNoteType = NoteType.TEXT,
+            notesRepository = repository,
+            settingsRepository = settingsRepo,
+            backupManager = backupManager
+        )
+        editorVm.onTitleChange("Ephemeral Note")
+        val blockKey = editorVm.uiState.value.blocks.first().localKey
+        editorVm.onTextBlockChanged(blockKey, "Line to delete", 14, 14)
+        editorVm.saveAndAwait()
+
+        val savedId = editorVm.uiState.value.noteId
+        assertTrue(savedId > 0L)
+        val savedEntry = repository.getNoteWithItems(savedId)!!
+
+        // Edit and delete via NoteEditorViewModel
+        var deletedCallbackInvoked = false
+        editorVm.onTextBlockChanged(blockKey, "Edited just before delete", 25, 25)
+        editorVm.deleteCurrentNote {
+            deletedCallbackInvoked = true
+        }
+        backupManager.awaitPendingLocalFlushes()
+        editorVm.saveImmediately(force = true)
+        backupManager.awaitPendingLocalFlushes()
+
+        assertTrue(editorVm.uiState.value.isDeleted)
+        assertTrue(repository.allNotesFlow.first().isEmpty())
+
+        // Even re-scanning the previously saved plain-text file must not bring it back
+        val fileName = NoteExporter.buildSuggestedFileName(savedEntry, com.example.data.export.ExportFormat.TEXT)
+        val txtResult = backupManager.importPlainTextFiles(
+            listOf(fileName to NoteExporter.formatAsPlainText(savedEntry))
+        ) as RestoreResult.Success
+        assertEquals(0, txtResult.restoredNotes)
+
+        backupManager.refreshFromStorage()
+        assertTrue(repository.allNotesFlow.first().isEmpty())
+    }
 }

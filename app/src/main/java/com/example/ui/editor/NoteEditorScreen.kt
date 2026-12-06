@@ -89,7 +89,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -465,9 +464,19 @@ fun NoteEditorScreen(
                         }
                     }
 
-                    // Text alignment selector (Left, Center, Right)
+                    // Text alignment selector (Left, Center, Right) per heading, paragraph, or tick row
                     Box {
-                        val alignIcon = when (uiState.textAlignment) {
+                        val currentSelectedAlign = if (activeTextTarget == EditorTextTarget.HEADING) {
+                            uiState.headingAlignment
+                        } else {
+                            uiState.activeBodyAlignment()
+                        }
+                        val alignTargetLabel = when {
+                            activeTextTarget == EditorTextTarget.HEADING -> "Heading"
+                            uiState.activeBlock is EditableBlock.TickBlock -> "Tick row"
+                            else -> "Note row"
+                        }
+                        val alignIcon = when (currentSelectedAlign) {
                             NoteTextAlignment.LEFT -> if (materialUiEnabled) Icons.AutoMirrored.Filled.FormatAlignLeft else Icons.AutoMirrored.Outlined.FormatAlignLeft
                             NoteTextAlignment.CENTER -> if (materialUiEnabled) Icons.Filled.FormatAlignCenter else Icons.Outlined.FormatAlignCenter
                             NoteTextAlignment.RIGHT -> if (materialUiEnabled) Icons.AutoMirrored.Filled.FormatAlignRight else Icons.AutoMirrored.Outlined.FormatAlignRight
@@ -488,7 +497,7 @@ fun NoteEditorScreen(
                             ) {
                                 Icon(
                                     imageVector = alignIcon,
-                                    contentDescription = "Text position (${uiState.textAlignment.label})",
+                                    contentDescription = "$alignTargetLabel position (${currentSelectedAlign.label})",
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -499,7 +508,7 @@ fun NoteEditorScreen(
                             ) {
                                 Icon(
                                     imageVector = alignIcon,
-                                    contentDescription = "Text position (${uiState.textAlignment.label})",
+                                    contentDescription = "$alignTargetLabel position (${currentSelectedAlign.label})",
                                     tint = MaterialTheme.colorScheme.onBackground
                                 )
                             }
@@ -510,7 +519,7 @@ fun NoteEditorScreen(
                             onDismissRequest = { textAlignMenuExpanded = false }
                         ) {
                             NoteTextAlignment.entries.forEach { alignment ->
-                                val isSelected = uiState.textAlignment == alignment
+                                val isSelected = currentSelectedAlign == alignment
                                 DropdownMenuItem(
                                     text = {
                                         Text(
@@ -540,7 +549,11 @@ fun NoteEditorScreen(
                                     },
                                     onClick = {
                                         textAlignMenuExpanded = false
-                                        viewModel.setTextAlignment(alignment)
+                                        if (activeTextTarget == EditorTextTarget.HEADING) {
+                                            viewModel.setHeadingAlignment(alignment)
+                                        } else {
+                                            viewModel.setBodyAlignment(alignment)
+                                        }
                                     },
                                     modifier = Modifier.testTag("editor_text_align_${alignment.name.lowercase()}")
                                 )
@@ -784,19 +797,13 @@ fun NoteEditorScreen(
                         .imePadding()
                         .navigationBarsPadding()
                         .defaultMinSize(minWidth = 56.dp, minHeight = 56.dp)
-                        .shadow(
-                            elevation = 8.dp,
-                            shape = CircleShape,
-                            ambientColor = fabContainerColor.copy(alpha = 0.3f),
-                            spotColor = fabContainerColor.copy(alpha = 0.35f)
-                        )
                         .clip(CircleShape)
                         .waterDropGlass(
                             enabled = true,
                             shape = CircleShape,
                             tintColor = fabContainerColor,
                             isDark = isDark,
-                            borderWidth = 1.25.dp,
+                            borderWidth = 1.dp,
                             tintAlpha = 0.88f
                         )
                         .clickable(
@@ -852,11 +859,7 @@ fun NoteEditorScreen(
                         .widthIn(max = 760.dp)
                         .align(Alignment.TopCenter)
                 ) {
-                    val composeTextAlign = when (uiState.textAlignment) {
-                        NoteTextAlignment.LEFT -> TextAlign.Left
-                        NoteTextAlignment.CENTER -> TextAlign.Center
-                        NoteTextAlignment.RIGHT -> TextAlign.Right
-                    }
+                    val headingComposeAlign = uiState.headingAlignment.toComposeTextAlign()
 
                     // Heading Text Input (default 22sp)
                     val effectiveHeadingSp = if (uiState.headingTextSizeSp > 0) {
@@ -879,7 +882,7 @@ fun NoteEditorScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = headingFontSize,
                                 lineHeight = headingLineHeight,
-                                textAlign = composeTextAlign,
+                                textAlign = headingComposeAlign,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -892,7 +895,7 @@ fun NoteEditorScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = headingFontSize,
                                 lineHeight = headingLineHeight,
-                                textAlign = composeTextAlign,
+                                textAlign = headingComposeAlign,
                                 color = MaterialTheme.colorScheme.onBackground
                             ),
                             keyboardOptions = KeyboardOptions(
@@ -946,7 +949,7 @@ fun NoteEditorScreen(
                                     ChecklistEditorRow(
                                         item = item,
                                         textSizeSp = item.textSizeSp,
-                                        textAlign = composeTextAlign,
+                                        textAlign = item.alignment.toComposeTextAlign(),
                                         shouldFocus = uiState.focusBlockKey == item.localKey,
                                         onFocusConsumed = viewModel::consumeFocusBlockKey,
                                         onFocused = {
@@ -1049,7 +1052,7 @@ fun NoteEditorScreen(
                                         ChecklistEditorRow(
                                             item = item,
                                             textSizeSp = item.textSizeSp,
-                                            textAlign = composeTextAlign,
+                                            textAlign = item.alignment.toComposeTextAlign(),
                                             shouldFocus = uiState.focusBlockKey == item.localKey,
                                             onFocusConsumed = viewModel::consumeFocusBlockKey,
                                             onFocused = {
@@ -1096,7 +1099,6 @@ fun NoteEditorScreen(
                                         TextBlockEditorRow(
                                             block = block,
                                             isOnlyBlock = isSingleBlock,
-                                            textAlign = composeTextAlign,
                                             shouldFocus = uiState.focusBlockKey == block.localKey,
                                             onFocusConsumed = viewModel::consumeFocusBlockKey,
                                             onFocused = {
@@ -1117,7 +1119,7 @@ fun NoteEditorScreen(
                                         ChecklistEditorRow(
                                             item = block,
                                             textSizeSp = block.textSizeSp,
-                                            textAlign = composeTextAlign,
+                                            textAlign = block.alignment.toComposeTextAlign(),
                                             shouldFocus = uiState.focusBlockKey == block.localKey,
                                             onFocusConsumed = viewModel::consumeFocusBlockKey,
                                             onFocused = {
@@ -1189,9 +1191,15 @@ fun NoteEditorScreen(
     }
 }
 
+private fun NoteTextAlignment.toComposeTextAlign(): TextAlign = when (this) {
+    NoteTextAlignment.LEFT -> TextAlign.Left
+    NoteTextAlignment.CENTER -> TextAlign.Center
+    NoteTextAlignment.RIGHT -> TextAlign.Right
+}
+
 private class ParagraphStyleVisualTransformation(
     private val paragraphSizesSp: List<Int>,
-    private val textAlign: TextAlign
+    private val paragraphAlignments: List<NoteTextAlignment>
 ) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
         val raw = text.text
@@ -1205,12 +1213,15 @@ private class ParagraphStyleVisualTransformation(
         while (i <= raw.length) {
             if (i == raw.length || raw[i] == '\n') {
                 val sp = paragraphSizesSp.getOrElse(paraIdx) { DEFAULT_NOTE_TEXT_SIZE_SP }
+                val paraAlign = paragraphAlignments
+                    .getOrElse(paraIdx) { NoteTextAlignment.LEFT }
+                    .toComposeTextAlign()
                 val lineHeightSp = (sp * 1.55f).sp
                 val paraEnd = if (i < raw.length) i + 1 else i
                 if (paraEnd > lineStart) {
                     builder.addStyle(
                         style = ParagraphStyle(
-                            textAlign = textAlign,
+                            textAlign = paraAlign,
                             lineHeight = lineHeightSp
                         ),
                         start = lineStart,
@@ -1233,11 +1244,12 @@ private class ParagraphStyleVisualTransformation(
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is ParagraphStyleVisualTransformation) return false
-        return paragraphSizesSp == other.paragraphSizesSp && textAlign == other.textAlign
+        return paragraphSizesSp == other.paragraphSizesSp &&
+            paragraphAlignments == other.paragraphAlignments
     }
 
     override fun hashCode(): Int {
-        return 31 * paragraphSizesSp.hashCode() + textAlign.hashCode()
+        return 31 * paragraphSizesSp.hashCode() + paragraphAlignments.hashCode()
     }
 }
 
@@ -1245,7 +1257,6 @@ private class ParagraphStyleVisualTransformation(
 private fun TextBlockEditorRow(
     block: EditableBlock.TextBlock,
     isOnlyBlock: Boolean,
-    textAlign: TextAlign,
     shouldFocus: Boolean,
     onFocusConsumed: () -> Unit,
     onFocused: () -> Unit,
@@ -1254,6 +1265,9 @@ private fun TextBlockEditorRow(
     val focusRequester = remember { FocusRequester() }
     val sizes = remember(block.text, block.paragraphSizesSp) {
         block.normalizedParagraphSizes()
+    }
+    val alignments = remember(block.text, block.paragraphAlignments) {
+        block.normalizedParagraphAlignments()
     }
     var tfv by remember(block.localKey) {
         mutableStateOf(
@@ -1296,10 +1310,13 @@ private fun TextBlockEditorRow(
         ).first
     }
     val activeParaSize = sizes.getOrElse(activeParaIdx) { DEFAULT_NOTE_TEXT_SIZE_SP }
-    val visualTransformation = remember(sizes, textAlign) {
+    val activeParaAlign = alignments
+        .getOrElse(activeParaIdx) { NoteTextAlignment.LEFT }
+        .toComposeTextAlign()
+    val visualTransformation = remember(sizes, alignments) {
         ParagraphStyleVisualTransformation(
             paragraphSizesSp = sizes,
-            textAlign = textAlign
+            paragraphAlignments = alignments
         )
     }
 
@@ -1314,7 +1331,7 @@ private fun TextBlockEditorRow(
                 style = MaterialTheme.typography.bodyLarge.copy(
                     fontSize = activeParaSize.sp,
                     lineHeight = (activeParaSize * 1.55f).sp,
-                    textAlign = textAlign
+                    textAlign = activeParaAlign
                 ),
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                 modifier = Modifier.fillMaxWidth()
@@ -1329,7 +1346,7 @@ private fun TextBlockEditorRow(
             textStyle = MaterialTheme.typography.bodyLarge.copy(
                 fontSize = activeParaSize.sp,
                 lineHeight = (activeParaSize * 1.55f).sp,
-                textAlign = textAlign,
+                textAlign = activeParaAlign,
                 color = MaterialTheme.colorScheme.onBackground
             ),
             visualTransformation = visualTransformation,

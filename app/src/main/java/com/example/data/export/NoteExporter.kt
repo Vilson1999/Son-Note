@@ -37,6 +37,7 @@ import com.example.data.local.ContentBlockKind
 import com.example.data.local.DEFAULT_NOTE_TEXT_SIZE_SP
 import com.example.data.local.NoteContentBlock
 import com.example.data.local.NoteContentCodec
+import com.example.data.local.NoteTextAlignment
 import com.example.data.local.NoteType
 import com.example.data.local.NoteWithItems
 import com.example.ui.theme.TagColor
@@ -363,7 +364,12 @@ class NoteExporter(private val context: Context) {
             }
 
             if (includeHeading) {
-                val titleLayout = buildStaticLayout(titleText, titlePaint, contentWidth)
+                val titleLayout = buildStaticLayout(
+                    text = titleText,
+                    paint = titlePaint,
+                    width = contentWidth,
+                    alignment = note.textAlignment.toStaticLayoutAlignment()
+                )
                 canvas.save()
                 canvas.translate(marginH, y)
                 titleLayout.draw(canvas)
@@ -393,19 +399,29 @@ class NoteExporter(private val context: Context) {
             // Content
             val maxY = pageHeight - marginBottom
             val customBlocks = if (note.contentBlocksJson.isNotBlank()) {
-                NoteContentCodec.decode(note.contentBlocksJson)
-                    .takeIf { NoteContentCodec.hasMixedOrCustomFormatting(it) }
+                NoteContentCodec.decode(note.contentBlocksJson, fallbackAlignment = note.textAlignment)
+                    .takeIf { NoteContentCodec.hasMixedOrCustomFormatting(it) || note.textAlignment != NoteTextAlignment.LEFT }
             } else {
                 null
             }
 
-            fun drawChecklistItemWithSize(text: String, checked: Boolean, sizeSp: Int = DEFAULT_NOTE_TEXT_SIZE_SP) {
+            fun drawChecklistItemWithSize(
+                text: String,
+                checked: Boolean,
+                sizeSp: Int = DEFAULT_NOTE_TEXT_SIZE_SP,
+                itemAlignment: NoteTextAlignment = NoteTextAlignment.LEFT
+            ) {
                 val textWidth = (contentWidth - 24).coerceAtLeast(100)
                 val scaledSize = 12.5f * (sizeSp.toFloat() / DEFAULT_NOTE_TEXT_SIZE_SP.toFloat())
                 val paint = TextPaint(if (checked) completedPaint else bodyPaint).apply {
                     textSize = scaledSize
                 }
-                val itemLayout = buildStaticLayout(text, paint, textWidth)
+                val itemLayout = buildStaticLayout(
+                    text = text,
+                    paint = paint,
+                    width = textWidth,
+                    alignment = itemAlignment.toStaticLayoutAlignment()
+                )
                 val blockHeight = itemLayout.height.toFloat().coerceAtLeast(18f)
                 if (y + blockHeight > maxY) {
                     startNewPage()
@@ -429,17 +445,29 @@ class NoteExporter(private val context: Context) {
                 y += blockHeight + 8f
             }
 
-            fun drawTextParagraphs(text: String, paraSizes: List<Int>) {
+            fun drawTextParagraphs(
+                text: String,
+                paraSizes: List<Int>,
+                paraAlignments: List<NoteTextAlignment>
+            ) {
                 val paragraphs = text.split("\n")
                 paragraphs.forEachIndexed { idx, para ->
                     val sizeSp = paraSizes.getOrElse(idx) { DEFAULT_NOTE_TEXT_SIZE_SP }
                     val scaledSize = 12.5f * (sizeSp.toFloat() / DEFAULT_NOTE_TEXT_SIZE_SP.toFloat())
                     val paraPaint = TextPaint(bodyPaint).apply { textSize = scaledSize }
+                    val layoutAlign = paraAlignments
+                        .getOrElse(idx) { NoteTextAlignment.LEFT }
+                        .toStaticLayoutAlignment()
                     if (para.isEmpty()) {
                         y += (scaledSize * 0.95f).coerceAtLeast(10f)
                         if (y > maxY) startNewPage()
                     } else {
-                        val layout = buildStaticLayout(para, paraPaint, contentWidth)
+                        val layout = buildStaticLayout(
+                            text = para,
+                            paint = paraPaint,
+                            width = contentWidth,
+                            alignment = layoutAlign
+                        )
                         if (y + layout.height > maxY && layout.height <= (maxY - marginTop)) {
                             startNewPage()
                         }
@@ -451,7 +479,8 @@ class NoteExporter(private val context: Context) {
                             val start = layout.getLineStart(lineIndex)
                             val end = layout.getLineEnd(lineIndex)
                             val lineStr = para.substring(start, end)
-                            canvas.drawText(lineStr, marginH, y - layout.getLineAscent(lineIndex), paraPaint)
+                            val lineLeft = marginH + layout.getLineLeft(lineIndex)
+                            canvas.drawText(lineStr, lineLeft, y - layout.getLineAscent(lineIndex), paraPaint)
                             y += lineHeight
                         }
                         y += 6f
@@ -463,13 +492,18 @@ class NoteExporter(private val context: Context) {
                 customBlocks.forEach { block ->
                     if (block.kind == ContentBlockKind.TEXT) {
                         if (block.text.isNotEmpty()) {
-                            drawTextParagraphs(block.text, block.normalizedParagraphSizes())
+                            drawTextParagraphs(
+                                text = block.text,
+                                paraSizes = block.normalizedParagraphSizes(),
+                                paraAlignments = block.normalizedParagraphAlignments()
+                            )
                         }
                     } else if (block.text.isNotBlank()) {
                         drawChecklistItemWithSize(
                             text = block.text.trim(),
                             checked = block.isChecked,
-                            sizeSp = NoteContentBlock.sanitizeSizeSp(block.textSizeSp)
+                            sizeSp = NoteContentBlock.sanitizeSizeSp(block.textSizeSp),
+                            itemAlignment = block.alignment
                         )
                     }
                 }
@@ -626,7 +660,12 @@ class NoteExporter(private val context: Context) {
 
             val titleText = note.title.trim().ifEmpty { "Untitled" }
             val titleLayout = if (includeHeading) {
-                buildStaticLayout(titleText, titlePaint, contentWidth)
+                buildStaticLayout(
+                    text = titleText,
+                    paint = titlePaint,
+                    width = contentWidth,
+                    alignment = note.textAlignment.toStaticLayoutAlignment()
+                )
             } else {
                 null
             }
@@ -638,8 +677,8 @@ class NoteExporter(private val context: Context) {
             val checklistTextWidth = (contentWidth - 52).coerceAtLeast(200)
 
             val customBlocks = if (note.contentBlocksJson.isNotBlank()) {
-                NoteContentCodec.decode(note.contentBlocksJson)
-                    .takeIf { NoteContentCodec.hasMixedOrCustomFormatting(it) }
+                NoteContentCodec.decode(note.contentBlocksJson, fallbackAlignment = note.textAlignment)
+                    .takeIf { NoteContentCodec.hasMixedOrCustomFormatting(it) || note.textAlignment != NoteTextAlignment.LEFT }
             } else {
                 null
             }
@@ -649,15 +688,27 @@ class NoteExporter(private val context: Context) {
                 blocks.forEach { block ->
                     if (block.kind == ContentBlockKind.TEXT) {
                         val sizes = block.normalizedParagraphSizes()
+                        val aligns = block.normalizedParagraphAlignments()
                         block.text.split("\n").forEachIndexed { idx, para ->
                             val sizeSp = sizes.getOrElse(idx) { DEFAULT_NOTE_TEXT_SIZE_SP }
                             val scaled = 32f * (sizeSp.toFloat() / DEFAULT_NOTE_TEXT_SIZE_SP.toFloat())
+                            val layoutAlign = aligns.getOrElse(idx) { NoteTextAlignment.LEFT }.toStaticLayoutAlignment()
                             if (para.isEmpty()) {
-                                val emptyLayout = buildStaticLayout(" ", TextPaint(bodyPaint).apply { textSize = scaled }, contentWidth)
+                                val emptyLayout = buildStaticLayout(
+                                    text = " ",
+                                    paint = TextPaint(bodyPaint).apply { textSize = scaled },
+                                    width = contentWidth,
+                                    alignment = layoutAlign
+                                )
                                 list.add(ImageExportEntry.TextPara(emptyLayout, 8f))
                             } else {
                                 val paint = TextPaint(bodyPaint).apply { textSize = scaled }
-                                list.add(ImageExportEntry.TextPara(buildStaticLayout(para, paint, contentWidth), 12f))
+                                list.add(
+                                    ImageExportEntry.TextPara(
+                                        buildStaticLayout(para, paint, contentWidth, alignment = layoutAlign),
+                                        12f
+                                    )
+                                )
                             }
                         }
                     } else if (block.text.isNotBlank()) {
@@ -668,7 +719,12 @@ class NoteExporter(private val context: Context) {
                         }
                         list.add(
                             ImageExportEntry.TickRow(
-                                layout = buildStaticLayout(block.text.trim(), paint, checklistTextWidth),
+                                layout = buildStaticLayout(
+                                    text = block.text.trim(),
+                                    paint = paint,
+                                    width = checklistTextWidth,
+                                    alignment = block.alignment.toStaticLayoutAlignment()
+                                ),
                                 checked = block.isChecked
                             )
                         )
@@ -875,10 +931,21 @@ class NoteExporter(private val context: Context) {
             }
         }
 
-        private fun buildStaticLayout(text: String, paint: TextPaint, width: Int): StaticLayout {
+        private fun NoteTextAlignment.toStaticLayoutAlignment(): Layout.Alignment = when (this) {
+            NoteTextAlignment.LEFT -> Layout.Alignment.ALIGN_NORMAL
+            NoteTextAlignment.CENTER -> Layout.Alignment.ALIGN_CENTER
+            NoteTextAlignment.RIGHT -> Layout.Alignment.ALIGN_OPPOSITE
+        }
+
+        private fun buildStaticLayout(
+            text: String,
+            paint: TextPaint,
+            width: Int,
+            alignment: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL
+        ): StaticLayout {
             return StaticLayout.Builder
                 .obtain(text, 0, text.length, paint, width.coerceAtLeast(1))
-                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setAlignment(alignment)
                 .setLineSpacing(0f, 1.25f)
                 .setIncludePad(false)
                 .build()

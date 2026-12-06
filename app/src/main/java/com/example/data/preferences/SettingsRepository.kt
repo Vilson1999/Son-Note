@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +52,8 @@ class SettingsRepository(private val context: Context) {
         val WATER_DROP_UI_ENABLED = booleanPreferencesKey("water_drop_ui_enabled")
         val BACKUP_FOLDER_URI = stringPreferencesKey("backup_folder_uri")
         val BACKUP_FOLDER_NAME = stringPreferencesKey("backup_folder_name")
+        val MANAGED_BACKUP_TXT_FILES = stringSetPreferencesKey("managed_backup_txt_files")
+        val DELETED_NOTE_TOMBSTONES = stringPreferencesKey("deleted_note_tombstones")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -180,5 +183,46 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setWaterDropUiEnabled(enabled: Boolean) {
         updateSettings { it[Keys.WATER_DROP_UI_ENABLED] = enabled }
+    }
+
+    suspend fun getManagedBackupTxtFiles(): Set<String> {
+        return runCatching {
+            context.settingsDataStore.data.first()[Keys.MANAGED_BACKUP_TXT_FILES] ?: emptySet()
+        }.getOrDefault(emptySet())
+    }
+
+    suspend fun setManagedBackupTxtFiles(fileNames: Set<String>) {
+        writeInternalMetadata { prefs ->
+            prefs[Keys.MANAGED_BACKUP_TXT_FILES] = fileNames
+        }
+    }
+
+    suspend fun getDeletedNoteTombstonesJson(): String {
+        return runCatching {
+            context.settingsDataStore.data.first()[Keys.DELETED_NOTE_TOMBSTONES].orEmpty()
+        }.getOrDefault("")
+    }
+
+    suspend fun setDeletedNoteTombstonesJson(json: String) {
+        writeInternalMetadata { prefs ->
+            prefs[Keys.DELETED_NOTE_TOMBSTONES] = json
+        }
+    }
+
+    private suspend fun writeInternalMetadata(transform: (MutablePreferences) -> Unit) {
+        val job = writeScope.launch {
+            withContext(NonCancellable) {
+                writeMutex.withLock {
+                    context.settingsDataStore.edit { prefs ->
+                        transform(prefs)
+                    }
+                }
+            }
+        }
+        pendingWriteJobs.add(job)
+        job.invokeOnCompletion {
+            pendingWriteJobs.remove(job)
+        }
+        job.join()
     }
 }

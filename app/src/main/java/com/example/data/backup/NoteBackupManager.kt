@@ -39,6 +39,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
 import java.util.Collections
 
 sealed interface BackupResult {
@@ -54,7 +55,8 @@ sealed interface RestoreResult {
 data class ParsedBackupPayload(
     val tags: List<TagEntity>,
     val notes: List<ParsedBackupNote>,
-    val settings: AppSettings? = null
+    val settings: AppSettings? = null,
+    val managedTxtFiles: Set<String> = emptySet()
 )
 
 data class ParsedBackupNote(
@@ -73,14 +75,29 @@ data class ParsedBackupNote(
     val contentBlocksJson: String = ""
 )
 
+internal data class DeletedNoteTombstone(
+    val createdAt: Long,
+    val type: String,
+    val title: String,
+    val contentHash: String,
+    val txtFileName: String,
+    val plainTextHash: String,
+    val deletedAt: Long
+)
+
 class NoteBackupManager(
     private val context: Context,
     private val notesRepository: NotesRepository,
     private val settingsRepository: SettingsRepository
 ) {
     private val backupMutex = Mutex()
+    private val tombstoneMutex = Mutex()
     private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pendingSaveJobs = Collections.synchronizedSet(mutableSetOf<Job>())
+    private val pendingBackupJobs = Collections.synchronizedSet(mutableSetOf<Job>())
+    private val inMemoryTombstones = Collections.synchronizedList(mutableListOf<DeletedNoteTombstone>())
+    @Volatile
+    private var tombstonesLoaded = false
     @Volatile
     private var hasCompletedStartupScan = false
 
@@ -94,6 +111,13 @@ class NoteBackupManager(
 
     private suspend fun awaitPendingSaves() {
         val snapshot = synchronized(pendingSaveJobs) { pendingSaveJobs.toList() }
+        snapshot.forEach { job ->
+            runCatching { job.join() }
+        }
+    }
+
+    private suspend fun awaitPendingBackups() {
+        val snapshot = synchronized(pendingBackupJobs) { pendingBackupJobs.toList() }
         snapshot.forEach { job ->
             runCatching { job.join() }
         }
@@ -189,6 +213,14 @@ class NoteBackupManager(
                 notesArray.put(noteObj)
             }
             root.put("notes", notesArray)
+
+            val usedTxtNames = mutableSetOf<String>()
+            val managedTxtArray = JSONArray()
+            notes.forEach { entry ->
+                val txtName = NoteExporter.assignUniqueFileName(usedTxtNames, entry, ExportFormat.TEXT)
+                managedTxtArray.put(txtName.lowercase())
+            }
+            root.put("managedTxtFiles", managedTxtArray)
 
             return root.toString(2)
         }
@@ -299,10 +331,34 @@ class NoteBackupManager(
                 )
             }
 
+            val managedTxtFiles = mutableSetOf<String>()
+            val managedTxtArray = root.optJSONArray("managedTxtFiles")
+            if (managedTxtArray != null) {
+                for (i in 0 until managedTxtArray.length()) {
+                    val fileName = managedTxtArray.optString(i, "").trim().lowercase()
+                    if (fileName.isNotEmpty()) {
+                        managedTxtFiles.add(fileName)
+                    }
+                }
+            } else {
+                // Backward compatibility: derive expected .txt names from pre-upgrade backups
+                notes.forEach { parsed ->
+                    val rawTitle = parsed.title.trim().ifEmpty { "Untitled Note" }
+                    val safeTitle = rawTitle
+                        .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                        .replace(Regex("\\s+"), " ")
+                        .take(100)
+                        .trim()
+                        .ifEmpty { "Note" }
+                    managedTxtFiles.add("$safeTitle.${ExportFormat.TEXT.extension}".lowercase())
+                }
+            }
+
             return ParsedBackupPayload(
                 tags = tags,
                 notes = notes,
-                settings = parsedSettings
+                settings = parsedSettings,
+                managedTxtFiles = managedTxtFiles
             )
         }
 
@@ -539,19 +595,223 @@ class NoteBackupManager(
         return treeUri.lastPathSegment ?: "Selected Folder"
     }
 
+    private fun sha256Hex(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { byte -> "%02x".format(byte) }
+    }
+
+    private fun computeContentHash(
+        type: NoteType,
+        body: String,
+        items: List<ChecklistItemEntity>
+    ): String {
+        val canonical = if (type == NoteType.CHECKLIST) {
+            items.sortedBy { it.sortOrder }
+                .filter { it.text.isNotBlank() }
+                .joinToString("\n") { "${it.isChecked}:${it.text.trim()}" }
+        } else {
+            body.trim()
+        }
+        return sha256Hex(canonical)
+    }
+
+    private fun buildTombstoneForNote(entry: NoteWithItems): DeletedNoteTombstone {
+        val plainText = NoteExporter.formatAsPlainText(entry).trim()
+        val txtFileName = NoteExporter.buildSuggestedFileName(entry, ExportFormat.TEXT).lowercase()
+        return DeletedNoteTombstone(
+            createdAt = entry.note.createdAt,
+            type = entry.note.type.name,
+            title = entry.note.title.trim(),
+            contentHash = computeContentHash(entry.note.type, entry.note.body, entry.sortedItems),
+            txtFileName = txtFileName,
+            plainTextHash = sha256Hex(plainText),
+            deletedAt = System.currentTimeMillis()
+        )
+    }
+
+    private fun parseTombstonesJson(json: String): List<DeletedNoteTombstone> {
+        if (json.isBlank()) return emptyList()
+        return runCatching {
+            val array = JSONArray(json)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val obj = array.optJSONObject(i) ?: continue
+                    add(
+                        DeletedNoteTombstone(
+                            createdAt = obj.optLong("createdAt", 0L),
+                            type = obj.optString("type", NoteType.TEXT.name),
+                            title = obj.optString("title", ""),
+                            contentHash = obj.optString("contentHash", ""),
+                            txtFileName = obj.optString("txtFileName", "").lowercase(),
+                            plainTextHash = obj.optString("plainTextHash", ""),
+                            deletedAt = obj.optLong("deletedAt", 0L)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun serializeTombstonesJson(list: List<DeletedNoteTombstone>): String {
+        val array = JSONArray()
+        list.forEach { t ->
+            array.put(
+                JSONObject().apply {
+                    put("createdAt", t.createdAt)
+                    put("type", t.type)
+                    put("title", t.title)
+                    put("contentHash", t.contentHash)
+                    put("txtFileName", t.txtFileName)
+                    put("plainTextHash", t.plainTextHash)
+                    put("deletedAt", t.deletedAt)
+                }
+            )
+        }
+        return array.toString()
+    }
+
+    private suspend fun ensureTombstonesLoadedLocked() {
+        if (tombstonesLoaded) return
+        val persisted = parseTombstonesJson(settingsRepository.getDeletedNoteTombstonesJson())
+        if (persisted.isNotEmpty()) {
+            synchronized(inMemoryTombstones) {
+                val existingSet = inMemoryTombstones.toSet()
+                persisted.forEach { item ->
+                    if (item !in existingSet) {
+                        inMemoryTombstones.add(item)
+                    }
+                }
+            }
+        }
+        tombstonesLoaded = true
+    }
+
+    suspend fun recordDeletedNotes(notes: List<NoteWithItems>) {
+        if (notes.isEmpty()) return
+        val newTombstones = notes.map { buildTombstoneForNote(it) }
+        tombstoneMutex.withLock {
+            ensureTombstonesLoadedLocked()
+            val updated = synchronized(inMemoryTombstones) {
+                inMemoryTombstones.removeAll { existing ->
+                    newTombstones.any { candidate ->
+                        existing.txtFileName == candidate.txtFileName &&
+                            existing.contentHash == candidate.contentHash &&
+                            existing.title == candidate.title &&
+                            existing.type == candidate.type
+                    }
+                }
+                inMemoryTombstones.addAll(newTombstones)
+                if (inMemoryTombstones.size > 500) {
+                    val trimmed = inMemoryTombstones
+                        .sortedByDescending { it.deletedAt }
+                        .take(500)
+                    inMemoryTombstones.clear()
+                    inMemoryTombstones.addAll(trimmed)
+                }
+                inMemoryTombstones.toList()
+            }
+            settingsRepository.setDeletedNoteTombstonesJson(serializeTombstonesJson(updated))
+        }
+    }
+
+    suspend fun clearMatchingTombstones(note: NoteEntity, items: List<ChecklistItemEntity>) {
+        val cleanTitle = note.title.trim()
+        val contentHash = computeContentHash(note.type, note.body, items)
+        tombstoneMutex.withLock {
+            ensureTombstonesLoadedLocked()
+            val changedAndSnapshot: List<DeletedNoteTombstone>? = synchronized(inMemoryTombstones) {
+                val removed = inMemoryTombstones.removeAll { t ->
+                    t.type == note.type.name &&
+                        t.title == cleanTitle &&
+                        t.contentHash == contentHash
+                }
+                if (removed) inMemoryTombstones.toList() else null
+            }
+            if (changedAndSnapshot != null) {
+                settingsRepository.setDeletedNoteTombstonesJson(serializeTombstonesJson(changedAndSnapshot))
+            }
+        }
+    }
+
+    private suspend fun getTombstonesSnapshot(): List<DeletedNoteTombstone> {
+        return tombstoneMutex.withLock {
+            ensureTombstonesLoadedLocked()
+            synchronized(inMemoryTombstones) { inMemoryTombstones.toList() }
+        }
+    }
+
+    private fun isBackupNoteTombstoned(
+        parsed: ParsedBackupNote,
+        tombstones: List<DeletedNoteTombstone>
+    ): Boolean {
+        if (tombstones.isEmpty()) return false
+        val cleanTitle = parsed.title.trim()
+        val contentHash = computeContentHash(parsed.type, parsed.body, parsed.items)
+        return tombstones.any { t ->
+            (t.createdAt > 0L && t.createdAt == parsed.createdAt && t.type == parsed.type.name && t.title == cleanTitle) ||
+                (t.type == parsed.type.name && t.title == cleanTitle && t.contentHash == contentHash)
+        }
+    }
+
+    private fun isPlainTextFileTombstoned(
+        fileName: String,
+        rawContent: String,
+        parsed: ParsedBackupNote,
+        tombstones: List<DeletedNoteTombstone>
+    ): Boolean {
+        if (tombstones.isEmpty()) return false
+        val lowerFileName = fileName.lowercase()
+        val rawHash = sha256Hex(rawContent.trim())
+        val parsedTitle = parsed.title.trim()
+        val parsedContentHash = computeContentHash(parsed.type, parsed.body, parsed.items)
+        return tombstones.any { t ->
+            if (t.txtFileName == lowerFileName && t.plainTextHash == rawHash) {
+                return@any true
+            }
+            if (t.txtFileName == lowerFileName && t.title.isNotEmpty()) {
+                val trimmed = rawContent.trim()
+                val prefix = "${t.title}\n\n"
+                if (trimmed.startsWith(prefix)) {
+                    val bodyWithoutHeadingHash = sha256Hex(trimmed.removePrefix(prefix).trim())
+                    if (bodyWithoutHeadingHash == t.plainTextHash) {
+                        return@any true
+                    }
+                }
+            }
+            t.type == parsed.type.name && t.title == parsedTitle && t.contentHash == parsedContentHash
+        }
+    }
+
     suspend fun awaitPendingLocalFlushes() {
         settingsRepository.awaitPendingWrites()
         awaitPendingSaves()
     }
 
-    fun triggerAutoBackupAsync() {
-        backgroundScope.launch {
+    private suspend fun awaitPendingBackupsAndSaves() {
+        awaitPendingLocalFlushes()
+        awaitPendingBackups()
+    }
+
+    fun triggerAutoBackupAsync(): Job {
+        val job = backgroundScope.launch {
             performAutoBackupIfEnabled()
         }
+        pendingBackupJobs.add(job)
+        job.invokeOnCompletion {
+            pendingBackupJobs.remove(job)
+        }
+        return job
     }
 
     suspend fun syncOnStartup(): RestoreResult = withContext(Dispatchers.IO) {
+        if (hasCompletedStartupScan) {
+            return@withContext RestoreResult.Success(restoredNotes = 0, restoredTags = 0)
+        }
+        awaitPendingBackupsAndSaves()
         backupMutex.withLock {
+            if (hasCompletedStartupScan) {
+                return@withLock RestoreResult.Success(restoredNotes = 0, restoredTags = 0)
+            }
             runCatching {
                 val result = scanConfiguredFolderInternal()
                 hasCompletedStartupScan = true
@@ -564,7 +824,7 @@ class NoteBackupManager(
     }
 
     suspend fun refreshFromStorage(): RestoreResult = withContext(Dispatchers.IO) {
-        awaitPendingLocalFlushes()
+        awaitPendingBackupsAndSaves()
         backupMutex.withLock {
             runCatching {
                 val restoreResult = scanConfiguredFolderInternal()
@@ -589,6 +849,7 @@ class NoteBackupManager(
     }
 
     suspend fun scanAndImportFromTreeUri(treeUriString: String): RestoreResult = withContext(Dispatchers.IO) {
+        awaitPendingBackupsAndSaves()
         backupMutex.withLock {
             runCatching {
                 val treeUri = Uri.parse(treeUriString)
@@ -662,6 +923,15 @@ class NoteBackupManager(
             items = emptyList(),
             tagIds = emptyList()
         )
+        clearMatchingTombstones(
+            note = NoteEntity(
+                id = savedId,
+                title = title,
+                body = body,
+                type = NoteType.TEXT
+            ),
+            items = emptyList()
+        )
         triggerAutoBackupAsync()
         return savedId
     }
@@ -733,10 +1003,11 @@ class NoteBackupManager(
 
     private suspend fun writeBackupToDownloadsLocked(settings: AppSettings): BackupResult {
         val (notes, tags, now, desiredFiles) = buildBackupFiles(settings)
-        val existingFiles = queryDownloadsFiles()
+        val existingEntries = queryDownloadsFileEntries()
+        val existingFiles = existingEntries.associate { it.first to it.second }
 
         // Remove stale files previously created by Son Note that no longer exist
-        existingFiles.forEach { (existingName, existingUri) ->
+        existingEntries.forEach { (existingName, existingUri) ->
             if (!desiredFiles.containsKey(existingName)) {
                 if (existingUri.scheme == "file") {
                     runCatching { existingUri.path?.let { File(it).delete() } }
@@ -756,6 +1027,12 @@ class NoteBackupManager(
                 existingUri = existingFiles[fileName]
             )
         }
+
+        settingsRepository.setManagedBackupTxtFiles(
+            desiredFiles.keys
+                .filter { it.endsWith(".txt", ignoreCase = true) }
+                .mapTo(HashSet()) { it.lowercase() }
+        )
 
         return BackupResult.Success(
             noteCount = notes.size,
@@ -786,14 +1063,43 @@ class NoteBackupManager(
         val treeUri = Uri.parse(treeUriString)
         val (notes, tags, now, desiredFiles) = buildBackupFiles(settings)
         val existingFiles = queryTreeFiles(treeUri)
+        val managedTxtNames = settingsRepository.getManagedBackupTxtFiles()
+            .mapTo(HashSet()) { it.lowercase() }
+
+        existingFiles[BACKUP_FILE_NAME]?.let { prevJsonUri ->
+            val prevJson = readTextFromUri(prevJsonUri)
+            if (!prevJson.isNullOrBlank()) {
+                runCatching { parseBackupJson(prevJson) }.getOrNull()?.let { prevPayload ->
+                    managedTxtNames.addAll(prevPayload.managedTxtFiles)
+                }
+            }
+        }
+
+        val tombstones = getTombstonesSnapshot()
+        tombstones.forEach { t ->
+            if (t.txtFileName.isNotBlank()) {
+                managedTxtNames.add(t.txtFileName.lowercase())
+            }
+        }
 
         // Clean up stale Son Note .txt files for notes deleted in-app without touching unrelated user files
         existingFiles.forEach { (existingName, existingUri) ->
             if (!desiredFiles.containsKey(existingName) &&
                 existingName.endsWith(".txt", ignoreCase = true)
             ) {
-                val content = readTextFromUri(existingUri, maxBytes = 64 * 1024)
-                if (content != null && isSonNoteFormattedText(content)) {
+                val lowerName = existingName.lowercase()
+                val shouldDelete = if (lowerName in managedTxtNames) {
+                    true
+                } else {
+                    val content = readTextFromUri(existingUri, maxBytes = 64 * 1024)
+                    content != null && (
+                        isSonNoteFormattedText(content) ||
+                            parsePlainTextNote(existingName, content)?.let { parsed ->
+                                isPlainTextFileTombstoned(existingName, content, parsed, tombstones)
+                            } == true
+                        )
+                }
+                if (shouldDelete) {
                     runCatching {
                         DocumentsContract.deleteDocument(context.contentResolver, existingUri)
                     }
@@ -810,6 +1116,12 @@ class NoteBackupManager(
                 existingUri = existingFiles[fileName]
             )
         }
+
+        settingsRepository.setManagedBackupTxtFiles(
+            desiredFiles.keys
+                .filter { it.endsWith(".txt", ignoreCase = true) }
+                .mapTo(HashSet()) { it.lowercase() }
+        )
 
         return BackupResult.Success(
             noteCount = notes.size,
@@ -907,6 +1219,7 @@ class NoteBackupManager(
         if (textFiles.isEmpty()) return RestoreResult.Success(0, 0)
 
         val existingNotes = notesRepository.allNotesFlow.first().toMutableList()
+        val tombstones = getTombstonesSnapshot()
         val usedFileNames = mutableSetOf<String>()
         val knownPlainTexts = mutableSetOf<String>()
         existingNotes.forEach { entry ->
@@ -925,6 +1238,10 @@ class NoteBackupManager(
             if (content.trim() in knownPlainTexts) return@forEach
 
             val parsed = parsePlainTextNote(fileName, content) ?: return@forEach
+            val latestTombstones = getTombstonesSnapshot().ifEmpty { tombstones }
+            if (isPlainTextFileTombstoned(fileName, content, parsed, latestTombstones)) {
+                return@forEach
+            }
             val alreadyMatches = existingNotes.any { existing ->
                 noteMatchesParsed(existing, parsed)
             }
@@ -1009,11 +1326,15 @@ class NoteBackupManager(
             }
         }
 
-        // Import notes without duplicating existing notes
+        // Import notes without duplicating existing notes or resurrecting explicitly deleted notes
         val existingNotes = notesRepository.allNotesFlow.first()
         var restoredCount = 0
 
         payload.notes.forEach { parsed ->
+            val tombstones = getTombstonesSnapshot()
+            if (isBackupNoteTombstoned(parsed, tombstones)) {
+                return@forEach
+            }
             val alreadyExists = existingNotes.any { existing ->
                 (existing.note.createdAt == parsed.createdAt &&
                     existing.note.title == parsed.title &&
@@ -1049,6 +1370,50 @@ class NoteBackupManager(
             restoredNotes = restoredCount,
             restoredTags = addedTags
         )
+    }
+
+    private fun queryDownloadsFileEntries(): List<Pair<String, Uri>> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return NoteExporter.legacyDownloadsDir(context).listFiles()
+                ?.filter { it.isFile }
+                ?.map { it.name to Uri.fromFile(it) }
+                ?: emptyList()
+        }
+
+        val resolver = context.contentResolver
+        val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/$DOWNLOADS_FOLDER_NAME"
+        val projection = arrayOf(
+            MediaStore.Downloads._ID,
+            MediaStore.Downloads.DISPLAY_NAME
+        )
+        val selection =
+            "${MediaStore.Downloads.RELATIVE_PATH} = ? OR ${MediaStore.Downloads.RELATIVE_PATH} = ?"
+        val selectionArgs = arrayOf("$relativePath/", relativePath)
+        val result = mutableListOf<Pair<String, Uri>>()
+        runCatching {
+            resolver.query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                projection,
+                selection,
+                selectionArgs,
+                null
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(MediaStore.Downloads._ID)
+                val nameIdx = cursor.getColumnIndex(MediaStore.Downloads.DISPLAY_NAME)
+                while (cursor.moveToNext()) {
+                    if (idIdx >= 0 && nameIdx >= 0) {
+                        val id = cursor.getLong(idIdx)
+                        val name = cursor.getString(nameIdx) ?: continue
+                        val uri = ContentUris.withAppendedId(
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                            id
+                        )
+                        result.add(name to uri)
+                    }
+                }
+            }
+        }
+        return result
     }
 
     private fun queryDownloadsFiles(): Map<String, Uri> {

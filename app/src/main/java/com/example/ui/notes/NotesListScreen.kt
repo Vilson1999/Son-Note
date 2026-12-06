@@ -590,8 +590,8 @@ fun NotesListScreen(
                         shape = pillShape,
                         containerColor = pillContainerColor,
                         contentColor = pillContentColor,
-                        shadowElevation = 8.dp,
-                        borderWidth = 1.25.dp,
+                        shadowElevation = 0.dp,
+                        borderWidth = 1.dp,
                         tintAlpha = 0.88f,
                         modifier = Modifier
                             .navigationBarsPadding()

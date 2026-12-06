@@ -13,13 +13,22 @@ data class NoteContentBlock(
     val text: String,
     val isChecked: Boolean = false,
     val textSizeSp: Int = DEFAULT_NOTE_TEXT_SIZE_SP,
-    val paragraphSizesSp: List<Int> = emptyList()
+    val paragraphSizesSp: List<Int> = emptyList(),
+    val alignment: NoteTextAlignment = NoteTextAlignment.LEFT,
+    val paragraphAlignments: List<NoteTextAlignment> = emptyList()
 ) {
     fun normalizedParagraphSizes(): List<Int> {
         val paraCount = text.split('\n').size.coerceAtLeast(1)
         val fallback = sanitizeSizeSp(textSizeSp)
         return List(paraCount) { idx ->
             sanitizeSizeSp(paragraphSizesSp.getOrElse(idx) { fallback })
+        }
+    }
+
+    fun normalizedParagraphAlignments(defaultAlignment: NoteTextAlignment = alignment): List<NoteTextAlignment> {
+        val paraCount = text.split('\n').size.coerceAtLeast(1)
+        return List(paraCount) { idx ->
+            paragraphAlignments.getOrElse(idx) { defaultAlignment }
         }
     }
 
@@ -32,6 +41,14 @@ data class NoteContentBlock(
             } else {
                 DEFAULT_NOTE_TEXT_SIZE_SP
             }
+        }
+
+        fun sanitizeAlignment(
+            rawName: String?,
+            fallback: NoteTextAlignment = NoteTextAlignment.LEFT
+        ): NoteTextAlignment {
+            if (rawName.isNullOrBlank()) return fallback
+            return runCatching { NoteTextAlignment.valueOf(rawName) }.getOrDefault(fallback)
         }
     }
 }
@@ -48,12 +65,19 @@ object NoteContentCodec {
                 if (block.kind == ContentBlockKind.TICK) {
                     put("checked", block.isChecked)
                     put("size", NoteContentBlock.sanitizeSizeSp(block.textSizeSp))
+                    put("align", block.alignment.name)
                 } else {
                     val sizes = block.normalizedParagraphSizes()
                     put("size", sizes.firstOrNull() ?: DEFAULT_NOTE_TEXT_SIZE_SP)
                     val sizesArr = JSONArray()
                     sizes.forEach { sizesArr.put(it) }
                     put("paraSizes", sizesArr)
+
+                    val aligns = block.normalizedParagraphAlignments()
+                    put("align", aligns.firstOrNull()?.name ?: NoteTextAlignment.LEFT.name)
+                    val alignsArr = JSONArray()
+                    aligns.forEach { alignsArr.put(it.name) }
+                    put("paraAligns", alignsArr)
                 }
             }
             array.put(obj)
@@ -61,7 +85,10 @@ object NoteContentCodec {
         return array.toString()
     }
 
-    fun decode(json: String?): List<NoteContentBlock> {
+    fun decode(
+        json: String?,
+        fallbackAlignment: NoteTextAlignment = NoteTextAlignment.LEFT
+    ): List<NoteContentBlock> {
         if (json.isNullOrBlank()) return emptyList()
         return runCatching {
             val array = JSONArray(json)
@@ -75,13 +102,18 @@ object NoteContentCodec {
                 val size = NoteContentBlock.sanitizeSizeSp(
                     obj.optInt("size", DEFAULT_NOTE_TEXT_SIZE_SP)
                 )
+                val blockAlign = NoteContentBlock.sanitizeAlignment(
+                    obj.optString("align", fallbackAlignment.name),
+                    fallback = fallbackAlignment
+                )
                 if (kind == ContentBlockKind.TICK) {
                     result.add(
                         NoteContentBlock(
                             kind = ContentBlockKind.TICK,
                             text = text,
                             isChecked = obj.optBoolean("checked", false),
-                            textSizeSp = size
+                            textSizeSp = size,
+                            alignment = blockAlign
                         )
                     )
                 } else {
@@ -96,13 +128,29 @@ object NoteContentCodec {
                             )
                         }
                     }
+
+                    val paraAlignArr = obj.optJSONArray("paraAligns")
+                    val paraAligns = mutableListOf<NoteTextAlignment>()
+                    if (paraAlignArr != null) {
+                        for (p in 0 until paraAlignArr.length()) {
+                            paraAligns.add(
+                                NoteContentBlock.sanitizeAlignment(
+                                    paraAlignArr.optString(p),
+                                    fallback = blockAlign
+                                )
+                            )
+                        }
+                    }
+
                     result.add(
                         NoteContentBlock(
                             kind = ContentBlockKind.TEXT,
                             text = text,
                             isChecked = false,
                             textSizeSp = size,
-                            paragraphSizesSp = paraSizes
+                            paragraphSizesSp = paraSizes,
+                            alignment = blockAlign,
+                            paragraphAlignments = paraAligns
                         )
                     )
                 }
@@ -112,18 +160,23 @@ object NoteContentCodec {
     }
 
     fun resolveBlocks(noteWithItems: NoteWithItems): List<NoteContentBlock> {
-        val decoded = decode(noteWithItems.note.contentBlocksJson)
+        val decoded = decode(
+            json = noteWithItems.note.contentBlocksJson,
+            fallbackAlignment = noteWithItems.note.textAlignment
+        )
         if (decoded.isNotEmpty()) {
             return decoded
         }
         val baseSize = NoteContentBlock.sanitizeSizeSp(noteWithItems.note.textSizeSp)
+        val legacyAlign = noteWithItems.note.textAlignment
         return if (noteWithItems.note.type == NoteType.CHECKLIST) {
             noteWithItems.sortedItems.map { item ->
                 NoteContentBlock(
                     kind = ContentBlockKind.TICK,
                     text = item.text,
                     isChecked = item.isChecked,
-                    textSizeSp = baseSize
+                    textSizeSp = baseSize,
+                    alignment = legacyAlign
                 )
             }
         } else {
@@ -134,7 +187,9 @@ object NoteContentCodec {
                     kind = ContentBlockKind.TEXT,
                     text = body,
                     textSizeSp = baseSize,
-                    paragraphSizesSp = List(paraCount) { baseSize }
+                    paragraphSizesSp = List(paraCount) { baseSize },
+                    alignment = legacyAlign,
+                    paragraphAlignments = List(paraCount) { legacyAlign }
                 )
             )
         }
@@ -152,7 +207,16 @@ object NoteContentCodec {
                 listOf(NoteContentBlock.sanitizeSizeSp(block.textSizeSp))
             }
         }.distinct()
-        return distinctSizes.size > 1
+        if (distinctSizes.size > 1) return true
+
+        val distinctAligns = blocks.flatMap { block ->
+            if (block.kind == ContentBlockKind.TEXT) {
+                block.normalizedParagraphAlignments()
+            } else {
+                listOf(block.alignment)
+            }
+        }.distinct()
+        return distinctAligns.size > 1 || distinctAligns.any { it != NoteTextAlignment.LEFT }
     }
 
     fun flattenToPlainText(blocks: List<NoteContentBlock>): String {

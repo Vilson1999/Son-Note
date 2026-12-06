@@ -20,12 +20,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
@@ -48,8 +45,7 @@ private fun Outline.toWaterDropPath(): Path = when (this) {
 }
 
 /**
- * Draws a translucent liquid Water Drop finish (tinted refractive body, upper-left dome highlight,
- * crisp droplet glint, lower caustic bounce glow, and luminous glass rim) strictly on icons & pills.
+ * Draws a crisp translucent glass finish on icons & pills without blur or light glare.
  */
 fun Modifier.waterDropGlass(
     enabled: Boolean,
@@ -57,7 +53,7 @@ fun Modifier.waterDropGlass(
     tintColor: Color,
     isDark: Boolean,
     borderWidth: Dp = 1.dp,
-    tintAlpha: Float = if (isDark) 0.34f else 0.72f
+    tintAlpha: Float = if (isDark) 0.38f else 0.78f
 ): Modifier {
     if (!enabled) return this
     return this.drawWithContent {
@@ -71,92 +67,37 @@ fun Modifier.waterDropGlass(
         val outline = shape.createOutline(size, layoutDirection, this)
         val path = outline.toWaterDropPath()
 
+        val resolvedAlpha = if (isDark) {
+            tintAlpha.coerceIn(0.24f, 0.86f)
+        } else {
+            tintAlpha.coerceIn(0.45f, 0.92f)
+        }
+
         clipPath(path) {
-            // Translucent liquid droplet body
-            val topTint = if (isDark) {
-                tintColor.copy(alpha = (tintAlpha * 0.92f).coerceIn(0.18f, 0.78f))
-            } else {
-                tintColor.copy(alpha = (tintAlpha * 0.95f).coerceIn(0.28f, 0.88f))
-            }
-            val bottomTint = if (isDark) {
-                tintColor.copy(alpha = (tintAlpha * 1.18f).coerceIn(0.24f, 0.92f))
-            } else {
-                tintColor.copy(alpha = (tintAlpha * 1.05f).coerceIn(0.35f, 0.95f))
-            }
             drawPath(
                 path = path,
-                brush = Brush.verticalGradient(
-                    colors = listOf(topTint, bottomTint)
-                )
-            )
-
-            // Soft upper dome sheen for liquid depth
-            val domeCenter = Offset(w * 0.32f, h * 0.18f)
-            val domeRadius = maxOf(w, h) * 0.78f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = if (isDark) 0.24f else 0.62f),
-                        Color.White.copy(alpha = if (isDark) 0.06f else 0.14f),
-                        Color.Transparent
-                    ),
-                    center = domeCenter,
-                    radius = domeRadius
-                ),
-                center = domeCenter,
-                radius = domeRadius
-            )
-
-            // Subtle lower caustic bounce glow inside the droplet
-            val causticCenter = Offset(w * 0.72f, h * 0.88f)
-            val causticRadius = maxOf(w, h) * 0.56f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = if (isDark) 0.16f else 0.42f),
-                        Color.Transparent
-                    ),
-                    center = causticCenter,
-                    radius = causticRadius
-                ),
-                center = causticCenter,
-                radius = causticRadius
+                color = tintColor.copy(alpha = resolvedAlpha)
             )
         }
 
         drawContent()
 
-        // Crisp refractive glass rim + subtle top-left specular droplet glint
         val strokePx = borderWidth.toPx()
-        val rimBrush = Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = if (isDark) 0.42f else 0.88f),
-                tintColor.copy(alpha = if (isDark) 0.32f else 0.45f),
-                Color.White.copy(alpha = if (isDark) 0.18f else 0.52f)
-            )
-        )
+        val rimColor = if (isDark) {
+            Color.White.copy(alpha = 0.22f)
+        } else {
+            Color.White.copy(alpha = 0.68f)
+        }
         drawPath(
             path = path,
-            brush = rimBrush,
+            color = rimColor,
             style = Stroke(width = strokePx)
-        )
-
-        val glintW = (minOf(w, h) * 0.26f).coerceIn(3f, 14f)
-        val glintH = (minOf(w, h) * 0.12f).coerceIn(1.5f, 6f)
-        drawRoundRect(
-            color = Color.White.copy(alpha = if (isDark) 0.46f else 0.78f),
-            topLeft = Offset(
-                x = (w * 0.18f).coerceAtLeast(strokePx * 2f),
-                y = (h * 0.13f).coerceAtLeast(strokePx * 2f)
-            ),
-            size = Size(glintW, glintH),
-            cornerRadius = CornerRadius(glintH / 2f, glintH / 2f)
         )
     }
 }
 
 /**
- * Adds a delicate liquid glass rim & specular dome highlight on top of an image/logo icon.
+ * Adds a crisp glass rim outline on top of an image/logo icon without blur or light glow.
  */
 fun Modifier.waterDropIconRim(
     enabled: Boolean,
@@ -172,32 +113,15 @@ fun Modifier.waterDropIconRim(
         if (w <= 0f || h <= 0f) return@drawWithContent
 
         val outline = shape.createOutline(size, layoutDirection, this)
-        val path = outline.toWaterDropPath()
-
-        clipPath(path) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = if (isDark) 0.20f else 0.36f),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.28f, h * 0.16f),
-                    radius = maxOf(w, h) * 0.58f
-                ),
-                center = Offset(w * 0.28f, h * 0.16f),
-                radius = maxOf(w, h) * 0.58f
-            )
+        val rimColor = if (isDark) {
+            Color.White.copy(alpha = 0.24f)
+        } else {
+            Color.White.copy(alpha = 0.62f)
         }
 
         drawOutline(
             outline = outline,
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = if (isDark) 0.55f else 0.90f),
-                    Color.White.copy(alpha = if (isDark) 0.14f else 0.28f),
-                    Color.White.copy(alpha = if (isDark) 0.32f else 0.62f)
-                )
-            ),
+            color = rimColor,
             style = Stroke(width = borderWidth.toPx())
         )
     }
@@ -213,7 +137,7 @@ fun WaterDropIconButton(
     shape: Shape = CircleShape,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
-    shadowElevation: Dp = 2.dp,
+    shadowElevation: Dp = 0.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -234,18 +158,6 @@ fun WaterDropIconButton(
         Box(
             modifier = Modifier
                 .size(visualSize)
-                .then(
-                    if (waterDropEnabled && shadowElevation > 0.dp) {
-                        Modifier.shadow(
-                            elevation = shadowElevation,
-                            shape = shape,
-                            ambientColor = containerColor.copy(alpha = 0.25f),
-                            spotColor = containerColor.copy(alpha = 0.28f)
-                        )
-                    } else {
-                        Modifier
-                    }
-                )
                 .clip(shape)
                 .then(
                     if (waterDropEnabled) {
@@ -255,7 +167,7 @@ fun WaterDropIconButton(
                             tintColor = containerColor,
                             isDark = isDark,
                             borderWidth = 1.dp,
-                            tintAlpha = if (isDark) 0.42f else 0.80f
+                            tintAlpha = if (isDark) 0.44f else 0.80f
                         )
                     } else {
                         Modifier.background(containerColor)
@@ -291,7 +203,7 @@ fun WaterDropIconBadge(
                         tintColor = containerColor,
                         isDark = isDark,
                         borderWidth = 1.dp,
-                        tintAlpha = if (isDark) 0.58f else 0.88f
+                        tintAlpha = if (isDark) 0.58f else 0.86f
                     )
                 } else {
                     Modifier.background(containerColor)
@@ -322,18 +234,6 @@ fun WaterDropPillSurface(
 
     Box(
         modifier = modifier
-            .then(
-                if (shadowElevation > 0.dp) {
-                    Modifier.shadow(
-                        elevation = shadowElevation,
-                        shape = shape,
-                        ambientColor = containerColor.copy(alpha = 0.30f),
-                        spotColor = containerColor.copy(alpha = 0.35f)
-                    )
-                } else {
-                    Modifier
-                }
-            )
             .clip(shape)
             .then(
                 if (waterDropEnabled) {

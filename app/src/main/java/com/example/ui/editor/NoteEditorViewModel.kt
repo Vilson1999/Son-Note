@@ -42,6 +42,7 @@ sealed class EditableBlock {
         override val localKey: Long,
         val text: String,
         val paragraphSizesSp: List<Int> = listOf(DEFAULT_NOTE_TEXT_SIZE_SP),
+        val paragraphAlignments: List<NoteTextAlignment> = listOf(NoteTextAlignment.LEFT),
         val selectionStart: Int = text.length,
         val selectionEnd: Int = text.length
     ) : EditableBlock() {
@@ -55,13 +56,23 @@ sealed class EditableBlock {
                 )
             }
         }
+
+        fun normalizedParagraphAlignments(): List<NoteTextAlignment> {
+            val paraCount = text.split('\n').size.coerceAtLeast(1)
+            return List(paraCount) { idx ->
+                paragraphAlignments.getOrElse(idx) {
+                    paragraphAlignments.lastOrNull() ?: NoteTextAlignment.LEFT
+                }
+            }
+        }
     }
 
     data class TickBlock(
         override val localKey: Long,
         val text: String,
         val isChecked: Boolean = false,
-        val textSizeSp: Int = DEFAULT_NOTE_TEXT_SIZE_SP
+        val textSizeSp: Int = DEFAULT_NOTE_TEXT_SIZE_SP,
+        val alignment: NoteTextAlignment = NoteTextAlignment.LEFT
     ) : EditableBlock()
 }
 
@@ -77,7 +88,7 @@ data class NoteEditorUiState(
     val isPinned: Boolean = false,
     val headingTextSizeSp: Int = DEFAULT_HEADING_TEXT_SIZE_SP,
     val textSizeSp: Int = DEFAULT_NOTE_TEXT_SIZE_SP,
-    val textAlignment: NoteTextAlignment = NoteTextAlignment.LEFT,
+    val headingAlignment: NoteTextAlignment = NoteTextAlignment.LEFT,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val isDeleted: Boolean = false
@@ -87,9 +98,6 @@ data class NoteEditorUiState(
 
     val activeBlock: EditableBlock?
         get() = blocks.firstOrNull { it.localKey == activeBlockKey } ?: blocks.firstOrNull()
-
-    val effectiveNoteType: NoteType
-        get() = if (isPureChecklist) NoteType.CHECKLIST else NoteType.TEXT
 
     val hasContent: Boolean
         get() = title.isNotBlank() ||
@@ -114,6 +122,22 @@ data class NoteEditorUiState(
                 sizes.getOrElse(paraIndices.first) { NoteContentBlock.sanitizeSizeSp(textSizeSp) }
             }
             null -> NoteContentBlock.sanitizeSizeSp(textSizeSp)
+        }
+    }
+
+    fun activeBodyAlignment(): NoteTextAlignment {
+        return when (val target = activeBlock) {
+            is EditableBlock.TickBlock -> target.alignment
+            is EditableBlock.TextBlock -> {
+                val paraIndices = NoteEditorViewModel.coveredParagraphIndices(
+                    text = target.text,
+                    selStart = target.selectionStart,
+                    selEnd = target.selectionEnd
+                )
+                target.normalizedParagraphAlignments()
+                    .getOrElse(paraIndices.first) { NoteTextAlignment.LEFT }
+            }
+            null -> NoteTextAlignment.LEFT
         }
     }
 }
@@ -174,6 +198,7 @@ class NoteEditorViewModel(
     private fun createTextBlock(
         text: String = "",
         paragraphSizesSp: List<Int> = listOf(DEFAULT_NOTE_TEXT_SIZE_SP),
+        paragraphAlignments: List<NoteTextAlignment> = listOf(NoteTextAlignment.LEFT),
         selectionStart: Int = text.length,
         selectionEnd: Int = text.length
     ): EditableBlock.TextBlock {
@@ -185,10 +210,16 @@ class NoteEditorViewModel(
                 }
             )
         }
+        val normalizedAligns = List(paraCount) { idx ->
+            paragraphAlignments.getOrElse(idx) {
+                paragraphAlignments.lastOrNull() ?: NoteTextAlignment.LEFT
+            }
+        }
         return EditableBlock.TextBlock(
             localKey = nextLocalKey++,
             text = text,
             paragraphSizesSp = normalizedSizes,
+            paragraphAlignments = normalizedAligns,
             selectionStart = selectionStart.coerceIn(0, text.length),
             selectionEnd = selectionEnd.coerceIn(0, text.length)
         )
@@ -197,13 +228,15 @@ class NoteEditorViewModel(
     private fun createTickBlock(
         text: String = "",
         isChecked: Boolean = false,
-        textSizeSp: Int = DEFAULT_NOTE_TEXT_SIZE_SP
+        textSizeSp: Int = DEFAULT_NOTE_TEXT_SIZE_SP,
+        alignment: NoteTextAlignment = NoteTextAlignment.LEFT
     ): EditableBlock.TickBlock {
         return EditableBlock.TickBlock(
             localKey = nextLocalKey++,
             text = text,
             isChecked = isChecked,
-            textSizeSp = NoteContentBlock.sanitizeSizeSp(textSizeSp)
+            textSizeSp = NoteContentBlock.sanitizeSizeSp(textSizeSp),
+            alignment = alignment
         )
     }
 
@@ -217,22 +250,32 @@ class NoteEditorViewModel(
                         createTickBlock(
                             text = contentBlock.text,
                             isChecked = contentBlock.isChecked,
-                            textSizeSp = contentBlock.textSizeSp
+                            textSizeSp = contentBlock.textSizeSp,
+                            alignment = contentBlock.alignment
                         )
                     } else {
                         createTextBlock(
                             text = contentBlock.text,
-                            paragraphSizesSp = contentBlock.normalizedParagraphSizes()
+                            paragraphSizesSp = contentBlock.normalizedParagraphSizes(),
+                            paragraphAlignments = contentBlock.normalizedParagraphAlignments(
+                                defaultAlignment = existing.note.textAlignment
+                            )
                         )
                     }
                 }.ifEmpty {
                     if (existing.note.type == NoteType.CHECKLIST) {
-                        listOf(createTickBlock(textSizeSp = existing.note.textSizeSp))
+                        listOf(
+                            createTickBlock(
+                                textSizeSp = existing.note.textSizeSp,
+                                alignment = existing.note.textAlignment
+                            )
+                        )
                     } else {
                         listOf(
                             createTextBlock(
                                 text = existing.note.body,
-                                paragraphSizesSp = listOf(existing.note.textSizeSp)
+                                paragraphSizesSp = listOf(existing.note.textSizeSp),
+                                paragraphAlignments = listOf(existing.note.textAlignment)
                             )
                         )
                     }
@@ -257,7 +300,7 @@ class NoteEditorViewModel(
                         } else {
                             DEFAULT_NOTE_TEXT_SIZE_SP
                         },
-                        textAlignment = existing.note.textAlignment,
+                        headingAlignment = existing.note.textAlignment,
                         createdAt = existing.note.createdAt,
                         updatedAt = existing.note.updatedAt
                     )
@@ -285,17 +328,24 @@ class NoteEditorViewModel(
     ): Triple<NoteEntity, List<ChecklistItemEntity>, String> {
         val contentBlocks = state.blocks.map { block ->
             when (block) {
-                is EditableBlock.TextBlock -> NoteContentBlock(
-                    kind = ContentBlockKind.TEXT,
-                    text = block.text,
-                    textSizeSp = block.normalizedParagraphSizes().firstOrNull() ?: DEFAULT_NOTE_TEXT_SIZE_SP,
-                    paragraphSizesSp = block.normalizedParagraphSizes()
-                )
+                is EditableBlock.TextBlock -> {
+                    val sizes = block.normalizedParagraphSizes()
+                    val aligns = block.normalizedParagraphAlignments()
+                    NoteContentBlock(
+                        kind = ContentBlockKind.TEXT,
+                        text = block.text,
+                        textSizeSp = sizes.firstOrNull() ?: DEFAULT_NOTE_TEXT_SIZE_SP,
+                        paragraphSizesSp = sizes,
+                        alignment = aligns.firstOrNull() ?: NoteTextAlignment.LEFT,
+                        paragraphAlignments = aligns
+                    )
+                }
                 is EditableBlock.TickBlock -> NoteContentBlock(
                     kind = ContentBlockKind.TICK,
                     text = block.text,
                     isChecked = block.isChecked,
-                    textSizeSp = NoteContentBlock.sanitizeSizeSp(block.textSizeSp)
+                    textSizeSp = NoteContentBlock.sanitizeSizeSp(block.textSizeSp),
+                    alignment = block.alignment
                 )
             }
         }
@@ -308,6 +358,14 @@ class NoteEditorViewModel(
             is EditableBlock.TickBlock -> first.textSizeSp
             null -> state.textSizeSp
         }.let(NoteContentBlock::sanitizeSizeSp)
+
+        val hasBodyAlignDiff = contentBlocks.any { block ->
+            if (block.kind == ContentBlockKind.TEXT) {
+                block.normalizedParagraphAlignments().any { it != state.headingAlignment }
+            } else {
+                block.alignment != state.headingAlignment
+            }
+        }
 
         val checklistEntities = if (allTick) {
             state.blocks
@@ -332,7 +390,11 @@ class NoteEditorViewModel(
             else -> NoteContentCodec.flattenToPlainText(contentBlocks)
         }
 
-        val contentBlocksJson = if (hasCustomOrMixed || firstBlockSize != NoteContentBlock.sanitizeSizeSp(state.textSizeSp)) {
+        val contentBlocksJson = if (
+            hasCustomOrMixed ||
+            hasBodyAlignDiff ||
+            firstBlockSize != NoteContentBlock.sanitizeSizeSp(state.textSizeSp)
+        ) {
             NoteContentCodec.encode(contentBlocks)
         } else {
             ""
@@ -347,7 +409,7 @@ class NoteEditorViewModel(
             isPinned = state.isPinned,
             headingTextSizeSp = state.headingTextSizeSp,
             textSizeSp = firstBlockSize,
-            textAlignment = state.textAlignment,
+            textAlignment = state.headingAlignment,
             contentBlocksJson = contentBlocksJson,
             createdAt = state.createdAt,
             updatedAt = updatedAtOverride
@@ -405,14 +467,22 @@ class NoteEditorViewModel(
                         )
                     } else {
                         textModified = true
-                        val remappedSizes = remapParagraphSizes(
+                        val remappedSizes = remapParagraphValues(
                             oldText = block.text,
-                            oldSizes = block.normalizedParagraphSizes(),
-                            newText = newText
+                            oldValues = block.normalizedParagraphSizes(),
+                            newText = newText,
+                            defaultValue = DEFAULT_NOTE_TEXT_SIZE_SP
+                        )
+                        val remappedAligns = remapParagraphValues(
+                            oldText = block.text,
+                            oldValues = block.normalizedParagraphAlignments(),
+                            newText = newText,
+                            defaultValue = NoteTextAlignment.LEFT
                         )
                         block.copy(
                             text = newText,
                             paragraphSizesSp = remappedSizes,
+                            paragraphAlignments = remappedAligns,
                             selectionStart = normSelStart,
                             selectionEnd = normSelEnd
                         )
@@ -517,7 +587,6 @@ class NoteEditorViewModel(
                 val ticks = updated.filterIsInstance<EditableBlock.TickBlock>()
                 ticks.filterNot { it.isChecked } + ticks.filter { it.isChecked }
             } else {
-                // Keep exact document position in mixed TEXT + TICK notes
                 updated
             }
             state.copy(
@@ -600,22 +669,33 @@ class NoteEditorViewModel(
             val newBlocks: List<EditableBlock>
             val newActiveKey: Long
             if (convertToPlainText) {
-                val lineEntries = mutableListOf<Pair<String, Int>>()
+                val lineEntries = mutableListOf<Triple<String, Int, NoteTextAlignment>>()
                 currentBlocks.forEach { block ->
                     when (block) {
                         is EditableBlock.TextBlock -> {
                             val lines = block.text.split('\n')
                             val sizes = block.normalizedParagraphSizes()
+                            val aligns = block.normalizedParagraphAlignments()
                             lines.forEachIndexed { idx, line ->
                                 if (line.isNotEmpty()) {
-                                    lineEntries.add(line to sizes.getOrElse(idx) { DEFAULT_NOTE_TEXT_SIZE_SP })
+                                    lineEntries.add(
+                                        Triple(
+                                            line,
+                                            sizes.getOrElse(idx) { DEFAULT_NOTE_TEXT_SIZE_SP },
+                                            aligns.getOrElse(idx) { NoteTextAlignment.LEFT }
+                                        )
+                                    )
                                 }
                             }
                         }
                         is EditableBlock.TickBlock -> {
                             if (block.text.isNotBlank()) {
                                 lineEntries.add(
-                                    block.text.trim() to NoteContentBlock.sanitizeSizeSp(block.textSizeSp)
+                                    Triple(
+                                        block.text.trim(),
+                                        NoteContentBlock.sanitizeSizeSp(block.textSizeSp),
+                                        block.alignment
+                                    )
                                 )
                             }
                         }
@@ -626,7 +706,8 @@ class NoteEditorViewModel(
                 } else {
                     createTextBlock(
                         text = lineEntries.joinToString("\n") { it.first },
-                        paragraphSizesSp = lineEntries.map { it.second }
+                        paragraphSizesSp = lineEntries.map { it.second },
+                        paragraphAlignments = lineEntries.map { it.third }
                     )
                 }
                 newBlocks = listOf(textBlock)
@@ -643,6 +724,7 @@ class NoteEditorViewModel(
                         is EditableBlock.TextBlock -> {
                             val lines = block.text.split('\n')
                             val sizes = block.normalizedParagraphSizes()
+                            val aligns = block.normalizedParagraphAlignments()
                             lines.forEachIndexed { idx, line ->
                                 val trimmed = line.trim()
                                 if (trimmed.isNotEmpty()) {
@@ -650,7 +732,8 @@ class NoteEditorViewModel(
                                         createTickBlock(
                                             text = trimmed,
                                             isChecked = false,
-                                            textSizeSp = sizes.getOrElse(idx) { DEFAULT_NOTE_TEXT_SIZE_SP }
+                                            textSizeSp = sizes.getOrElse(idx) { DEFAULT_NOTE_TEXT_SIZE_SP },
+                                            alignment = aligns.getOrElse(idx) { NoteTextAlignment.LEFT }
                                         )
                                     )
                                 }
@@ -689,6 +772,7 @@ class NoteEditorViewModel(
                 is EditableBlock.TextBlock -> {
                     val lines = target.text.split('\n')
                     val sizes = target.normalizedParagraphSizes()
+                    val aligns = target.normalizedParagraphAlignments()
                     val covered = coveredParagraphIndices(
                         text = target.text,
                         selStart = target.selectionStart,
@@ -701,12 +785,11 @@ class NoteEditorViewModel(
                         updatedBlocks.add(currentBlocks[i])
                     }
                     if (pStart > 0) {
-                        val beforeLines = lines.subList(0, pStart)
-                        val beforeSizes = sizes.subList(0, pStart)
                         updatedBlocks.add(
                             createTextBlock(
-                                text = beforeLines.joinToString("\n"),
-                                paragraphSizesSp = beforeSizes
+                                text = lines.subList(0, pStart).joinToString("\n"),
+                                paragraphSizesSp = sizes.subList(0, pStart),
+                                paragraphAlignments = aligns.subList(0, pStart)
                             )
                         )
                     }
@@ -714,7 +797,8 @@ class NoteEditorViewModel(
                         val tick = createTickBlock(
                             text = lines[p].trim(),
                             isChecked = false,
-                            textSizeSp = sizes.getOrElse(p) { DEFAULT_NOTE_TEXT_SIZE_SP }
+                            textSizeSp = sizes.getOrElse(p) { DEFAULT_NOTE_TEXT_SIZE_SP },
+                            alignment = aligns.getOrElse(p) { NoteTextAlignment.LEFT }
                         )
                         if (nextActiveKey == null) {
                             nextActiveKey = tick.localKey
@@ -723,12 +807,11 @@ class NoteEditorViewModel(
                         updatedBlocks.add(tick)
                     }
                     if (pEnd + 1 < lines.size) {
-                        val afterLines = lines.subList(pEnd + 1, lines.size)
-                        val afterSizes = sizes.subList(pEnd + 1, sizes.size)
                         updatedBlocks.add(
                             createTextBlock(
-                                text = afterLines.joinToString("\n"),
-                                paragraphSizesSp = afterSizes
+                                text = lines.subList(pEnd + 1, lines.size).joinToString("\n"),
+                                paragraphSizesSp = sizes.subList(pEnd + 1, sizes.size),
+                                paragraphAlignments = aligns.subList(pEnd + 1, aligns.size)
                             )
                         )
                     }
@@ -739,12 +822,12 @@ class NoteEditorViewModel(
                 is EditableBlock.TickBlock -> {
                     val convertedText = createTextBlock(
                         text = target.text.trim(),
-                        paragraphSizesSp = listOf(NoteContentBlock.sanitizeSizeSp(target.textSizeSp))
+                        paragraphSizesSp = listOf(NoteContentBlock.sanitizeSizeSp(target.textSizeSp)),
+                        paragraphAlignments = listOf(target.alignment)
                     )
                     val rawList = currentBlocks.toMutableList()
                     rawList[targetIdx] = convertedText
 
-                    // Merge adjacent TextBlocks while keeping track of where convertedText landed
                     val mergedResult = mergeAdjacentTextBlocksWithCursorTarget(
                         blocks = rawList,
                         targetTextBlockKey = convertedText.localKey
@@ -774,9 +857,11 @@ class NoteEditorViewModel(
             if (block is EditableBlock.TextBlock && prev is EditableBlock.TextBlock) {
                 val combinedText = "${prev.text}\n${block.text}"
                 val combinedSizes = prev.normalizedParagraphSizes() + block.normalizedParagraphSizes()
+                val combinedAligns = prev.normalizedParagraphAlignments() + block.normalizedParagraphAlignments()
                 result[result.lastIndex] = prev.copy(
                     text = combinedText,
                     paragraphSizesSp = combinedSizes,
+                    paragraphAlignments = combinedAligns,
                     selectionStart = combinedText.length,
                     selectionEnd = combinedText.length
                 )
@@ -798,6 +883,7 @@ class NoteEditorViewModel(
             if (block is EditableBlock.TextBlock && prev is EditableBlock.TextBlock) {
                 val combinedText = "${prev.text}\n${block.text}"
                 val combinedSizes = prev.normalizedParagraphSizes() + block.normalizedParagraphSizes()
+                val combinedAligns = prev.normalizedParagraphAlignments() + block.normalizedParagraphAlignments()
                 val isTargetInPrev = prev.localKey == landedKey
                 val isTargetThis = block.localKey == targetTextBlockKey
                 val cursorOffset = when {
@@ -811,6 +897,7 @@ class NoteEditorViewModel(
                 result[result.lastIndex] = prev.copy(
                     text = combinedText,
                     paragraphSizesSp = combinedSizes,
+                    paragraphAlignments = combinedAligns,
                     selectionStart = cursorOffset,
                     selectionEnd = cursorOffset
                 )
@@ -883,10 +970,44 @@ class NoteEditorViewModel(
         scheduleAutoSave()
     }
 
-    fun setTextAlignment(alignment: NoteTextAlignment) {
+    fun setHeadingAlignment(alignment: NoteTextAlignment) {
         _uiState.update {
             it.copy(
-                textAlignment = alignment,
+                headingAlignment = alignment,
+                updatedAt = System.currentTimeMillis()
+            )
+        }
+        scheduleAutoSave()
+    }
+
+    fun setBodyAlignment(alignment: NoteTextAlignment) {
+        _uiState.update { state ->
+            val targetKey = state.activeBlockKey ?: state.blocks.firstOrNull()?.localKey
+            val updatedBlocks = state.blocks.map { block ->
+                if (block.localKey != targetKey) {
+                    block
+                } else {
+                    when (block) {
+                        is EditableBlock.TickBlock -> block.copy(alignment = alignment)
+                        is EditableBlock.TextBlock -> {
+                            val currentAligns = block.normalizedParagraphAlignments().toMutableList()
+                            val covered = coveredParagraphIndices(
+                                text = block.text,
+                                selStart = block.selectionStart,
+                                selEnd = block.selectionEnd
+                            )
+                            for (p in covered) {
+                                if (p in currentAligns.indices) {
+                                    currentAligns[p] = alignment
+                                }
+                            }
+                            block.copy(paragraphAlignments = currentAligns)
+                        }
+                    }
+                }
+            }
+            state.copy(
+                blocks = updatedBlocks,
                 updatedAt = System.currentTimeMillis()
             )
         }
@@ -894,6 +1015,7 @@ class NoteEditorViewModel(
     }
 
     private fun scheduleAutoSave() {
+        if (_uiState.value.isDeleted) return
         editVersion++
         autoSaveJob?.cancel()
         autoSaveJob = viewModelScope.launch {
@@ -905,6 +1027,7 @@ class NoteEditorViewModel(
     }
 
     fun saveImmediately(force: Boolean = false) {
+        if (_uiState.value.isDeleted) return
         autoSaveJob?.cancel()
         if (force || editVersion != persistedVersion) {
             val job = persistScope.launch {
@@ -917,6 +1040,7 @@ class NoteEditorViewModel(
     }
 
     suspend fun saveAndAwait() {
+        if (_uiState.value.isDeleted) return
         autoSaveJob?.cancel()
         withContext(NonCancellable) {
             persistNow()
@@ -947,33 +1071,48 @@ class NoteEditorViewModel(
                 )
                 persistedVersion = targetVersion
                 _uiState.update {
-                    it.copy(
-                        noteId = savedId,
-                        updatedAt = now
-                    )
+                    if (it.isDeleted) it else it.copy(noteId = savedId, updatedAt = now)
                 }
-                backupManager?.triggerAutoBackupAsync()
+                if (!_uiState.value.isDeleted) {
+                    backupManager?.clearMatchingTombstones(
+                        note = entity.copy(id = savedId),
+                        items = itemEntities
+                    )
+                    backupManager?.triggerAutoBackupAsync()
+                }
             }
         }
     }
 
     fun deleteCurrentNote(onDeleted: () -> Unit) {
         autoSaveJob?.cancel()
-        persistedVersion = editVersion
-        val idToDelete = _uiState.value.noteId
+        val snapshot = toNoteWithItemsSnapshot()
+        val idAtCall = _uiState.value.noteId
         _uiState.update { it.copy(isDeleted = true) }
-        viewModelScope.launch {
-            if (idToDelete > 0L) {
-                notesRepository.deleteNote(idToDelete)
-                backupManager?.triggerAutoBackupAsync()
+        persistedVersion = editVersion
+        val deleteJob = persistScope.launch {
+            withContext(NonCancellable) {
+                persistMutex.withLock {
+                    val latestId = _uiState.value.noteId.takeIf { it > 0L } ?: idAtCall
+                    if (latestId > 0L) {
+                        val existing = notesRepository.getNoteWithItems(latestId) ?: snapshot
+                        backupManager?.recordDeletedNotes(listOf(existing))
+                        notesRepository.deleteNote(latestId)
+                        backupManager?.triggerAutoBackupAsync()
+                    }
+                }
             }
+        }
+        backupManager?.trackPendingSave(deleteJob)
+        viewModelScope.launch {
+            deleteJob.join()
             onDeleted()
         }
     }
 
     override fun onCleared() {
         super.onCleared()
-        if (editVersion != persistedVersion) {
+        if (!_uiState.value.isDeleted && editVersion != persistedVersion) {
             saveImmediately(force = true)
         }
     }
@@ -1036,16 +1175,15 @@ class NoteEditorViewModel(
             return matched.first()..matched.last()
         }
 
-        internal fun remapParagraphSizes(
+        internal fun <T> remapParagraphValues(
             oldText: String,
-            oldSizes: List<Int>,
-            newText: String
-        ): List<Int> {
+            oldValues: List<T>,
+            newText: String,
+            defaultValue: T
+        ): List<T> {
             val oldLines = oldText.split('\n')
             val newLines = newText.split('\n')
-            val normOld = List(oldLines.size) { idx ->
-                NoteContentBlock.sanitizeSizeSp(oldSizes.getOrElse(idx) { DEFAULT_NOTE_TEXT_SIZE_SP })
-            }
+            val normOld = List(oldLines.size) { idx -> oldValues.getOrElse(idx) { defaultValue } }
             if (oldLines.size == newLines.size) return normOld
 
             var lead = 0
@@ -1061,7 +1199,7 @@ class NoteEditorViewModel(
                 trail++
             }
 
-            val result = MutableList(newLines.size) { DEFAULT_NOTE_TEXT_SIZE_SP }
+            val result = MutableList(newLines.size) { defaultValue }
             for (i in 0 until lead) {
                 result[i] = normOld[i]
             }
@@ -1074,11 +1212,7 @@ class NoteEditorViewModel(
             val newMidStart = lead
             val newMidEnd = newLines.size - trail
 
-            val midAnchorSize = if (oldMidStart < oldMidEnd) {
-                normOld[oldMidStart]
-            } else {
-                DEFAULT_NOTE_TEXT_SIZE_SP
-            }
+            val midAnchor = if (oldMidStart < oldMidEnd) normOld[oldMidStart] else defaultValue
             val oldMidJoined = if (oldMidStart < oldMidEnd) {
                 oldLines.subList(oldMidStart, oldMidEnd).joinToString("")
             } else {
@@ -1092,10 +1226,10 @@ class NoteEditorViewModel(
                         val oldIdx = (oldMidStart + (i - newMidStart)).coerceAtMost(normOld.lastIndex)
                         normOld[oldIdx]
                     }
-                    lineText.isEmpty() && oldMidJoined.isNotEmpty() -> DEFAULT_NOTE_TEXT_SIZE_SP
+                    lineText.isEmpty() && oldMidJoined.isNotEmpty() -> defaultValue
                     oldMidStart < oldMidEnd && (i - newMidStart) == 0 -> normOld[oldMidStart]
-                    lineText.isNotEmpty() && oldMidStart < oldMidEnd -> midAnchorSize
-                    else -> DEFAULT_NOTE_TEXT_SIZE_SP
+                    lineText.isNotEmpty() && oldMidStart < oldMidEnd -> midAnchor
+                    else -> defaultValue
                 }
             }
             return result

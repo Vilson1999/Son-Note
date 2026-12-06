@@ -173,10 +173,14 @@ class NotesListViewModel(
     }
 
     fun deleteNote(noteId: Long) {
-        val job = viewModelScope.launch {
+        selectedNoteIds.update { it - noteId }
+        val job = persistScope.launch {
             withContext(NonCancellable) {
+                val target = notesRepository.getNoteWithItems(noteId)
+                if (target != null) {
+                    backupManager?.recordDeletedNotes(listOf(target))
+                }
                 notesRepository.deleteNote(noteId)
-                selectedNoteIds.update { it - noteId }
                 backupManager?.triggerAutoBackupAsync()
             }
         }
@@ -212,8 +216,12 @@ class NotesListViewModel(
         val idsToDelete = selectedNoteIds.value
         if (idsToDelete.isEmpty()) return
         selectedNoteIds.value = emptySet()
-        val job = viewModelScope.launch {
+        val job = persistScope.launch {
             withContext(NonCancellable) {
+                val targets = idsToDelete.mapNotNull { id -> notesRepository.getNoteWithItems(id) }
+                if (targets.isNotEmpty()) {
+                    backupManager?.recordDeletedNotes(targets)
+                }
                 notesRepository.deleteNotes(idsToDelete)
                 backupManager?.triggerAutoBackupAsync()
             }
